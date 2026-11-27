@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game Boy (gb2js)</title>
+<style>
+  :root { color-scheme: dark; }
+  [hidden] { display: none !important; }
+  body { margin: 0; min-height: 100vh; background: #14161a; color: #d7dae0;
+         font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 40px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  h1 { margin: 0; font-size: 20px; font-weight: 600; }
+  #gb-sub { margin: -8px 0 0; color: #8b93a1; font-size: 13px; }
+  #gb-screen { width: 640px; height: 576px; max-width: 100%; image-rendering: pixelated; background: #e0f8d0;
+               border: 10px solid #2a2e36; border-radius: 6px; box-sizing: content-box; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
+  button, select, input[type=file] { background: #232830; color: inherit; border: 1px solid #3a404b; border-radius: 6px; padding: 6px 12px; font: inherit; }
+  button { cursor: pointer; } button:hover { background: #2c323c; }
+  #gb-status { margin: 0; min-height: 1.5em; color: #8b93a1; font-size: 13px; text-align: center; }
+  #gb-loader { text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+  table { border-collapse: collapse; font-size: 13px; }
+  td { padding: 2px 14px; } td:first-child { text-align: right; color: #8b93a1; }
+  kbd { background: #232830; border: 1px solid #3a404b; border-radius: 4px; padding: 0 6px; font: 12px ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="gb-title">Game Boy</h1>
+  <p id="gb-sub"></p>
+
+  <div id="gb-loader">
+    <p>Choose a Game Boy ROM (<code>.gb</code> / <code>.gbc</code>) or drop it anywhere on this page.<br>
+       It is recompiled right here in your browser &mdash; nothing is uploaded.</p>
+    <input type="file" id="gb-file" accept=".gb,.gbc,.bin,.rom,.js,text/javascript">
+  </div>
+
+  <div id="gb-game" hidden>
+    <canvas id="gb-screen" width="160" height="144"></canvas>
+  </div>
+  <div class="bar" id="gb-controls" hidden>
+    <button id="gb-pause">Pause</button>
+    <button id="gb-reset">Reset</button>
+    <select id="gb-palette" title="Palette">
+      <option value="green">Green</option><option value="classic">Classic DMG</option><option value="gray">Grayscale</option>
+    </select>
+    <select id="gb-scale" title="Scale">
+      <option value="2">2x</option><option value="3">3x</option><option value="4" selected>4x</option><option value="5">5x</option>
+    </select>
+    <button id="gb-load">Load ROM&hellip;</button>
+    <button id="gb-mute" title="Mute / unmute (M)">Sound: on</button>
+    <input type="range" id="gb-vol" min="0" max="100" value="60" title="Volume" style="width:80px">
+    <button id="gb-save" title="Download the recompiled JavaScript for this ROM">Download .js</button>
+    <span id="gb-fps"></span>
+  </div>
+  <p id="gb-status"></p>
+
+  <table>
+    <tr><td>D-pad</td><td><kbd>&larr;</kbd> <kbd>&uarr;</kbd> <kbd>&darr;</kbd> <kbd>&rarr;</kbd></td></tr>
+    <tr><td>A / B</td><td><kbd>X</kbd> / <kbd>Z</kbd></td></tr>
+    <tr><td>Start / Select</td><td><kbd>Enter</kbd> / <kbd>Shift</kbd> or <kbd>Backspace</kbd></td></tr>
+  </table>
+</main>
+
+<script src="gb2js.js"></script>
+<script src="ppu.js"></script>
+<script src="apu.js"></script>
+<script>
+(function () {
+  'use strict';
+  // Everything lives in this closure: the generated game.js declares many globals (rom, m, r, w, rt, ...).
+  const $ = id => document.getElementById(id);
+  const FRAME_MS = 1000 / 59.7275, CYCLES_PER_FRAME = 70224;
+  let api = null, ppu = null, apu = null, running = false, acc = 0, last = 0, fpsT = 0, fpsN = 0, keysBound = false, looping = false, lastCode = '', lastName = 'game.js';
+
+  const status = msg => { $('gb-status').textContent = msg || ''; };
+
+  function loadScript(url, onFail) {
+    const s = document.createElement('script');
+    s.src = url;
+    s.onload = function () { start(); };
+    s.onerror = onFail || function () { status('Could not load the script.'); };
+    document.head.appendChild(s);
+  }
+
+  // Recompile a ROM (or run a pre-generated .js) and start it. Generated code runs inside a
+  // function scope, so a second ROM can be loaded without redeclaring globals.
+  async function loadFile(f) {
+    if (!f) return;
+    try {
+      status('Recompiling ' + f.name + '\u2026');
+      await new Promise(r => setTimeout(r, 20));                 // let the status paint
+      window.GBRecomp = null;
+      let code;
+      if (/\.js$/i.test(f.name)) { code = await f.text(); lastName = f.name; }
+      else { code = GB2JS.generate(new Uint8Array(await f.arrayBuffer()), f.name).code; lastName = f.name.replace(/\.[^.]*$/, '') + '.js'; }
+      new Function(code)();
+      lastCode = code;
+      start();
+    } catch (e) { status('Could not load ' + f.name + ': ' + e.message); console.error(e); }
+  }
+
+  function setScale(n) {
+    $('gb-screen').style.width = (160 * n) + 'px';
+    $('gb-screen').style.height = (144 * n) + 'px';
+  }
+
+  function start() {
+    api = window.GBRecomp;
+    if (!api) { status('That script does not define GBRecomp - was it generated by gb2js.js?'); return; }
+    const h = api.header;
+    $('gb-title').textContent = h.title || 'Game Boy';
+    $('gb-sub').textContent = h.cartTypeName + ' \u00b7 ' + h.romSizeKB + ' KB ROM' + (h.ramSizeKB ? ' \u00b7 ' + h.ramSizeKB + ' KB RAM' : '');
+    $('gb-loader').hidden = true; $('gb-game').hidden = false; $('gb-controls').hidden = false;
+    status('');
+    ppu = GBPPU.create($('gb-screen'), api, { palette: $('gb-palette').value });
+    if (!keysBound) {                                            // bind once; always talks to the current ROM
+      keysBound = true;
+      GBPPU.bindKeys({ get mem() { return api.mem; }, setKeys: function (m) { api.setKeys(m); } }, window);
+    }
+    setScale($('gb-scale').value);
+    GBAPU.resume();                                              // loading a ROM is a user gesture
+    apu = GBAPU.create(api);
+    if (apu.legacy) status('No sound: this .js was generated before sound support. Load the original ROM (.gb) to get audio.');
+    api.reset();
+    running = true; $('gb-pause').textContent = 'Pause'; last = performance.now(); fpsT = last;
+    if (!looping) { looping = true; requestAnimationFrame(loop); }
+  }
+
+  function loop(t) {
+    requestAnimationFrame(loop);
+    acc += Math.min(t - last, 100); last = t;                     // cap so a background tab doesn't fast-forward
+    if (running) {
+      try {
+        let n = 0;
+        while (acc >= FRAME_MS && n < 3) { api.runCycles(CYCLES_PER_FRAME); apu.flush(); acc -= FRAME_MS; n++; }
+        if (acc > FRAME_MS) acc = FRAME_MS;
+        fpsN += n;
+      } catch (e) {
+        running = false; $('gb-pause').textContent = 'Resume';
+        status('Emulation stopped: ' + e.message + ' (PC=0x' + api.regs.PC.toString(16).toUpperCase() + ')');
+        console.error(e);
+      }
+    } else acc = 0;
+    ppu.present();
+    if (t - fpsT >= 500) { $('gb-fps').textContent = Math.round(fpsN * 1000 / (t - fpsT)) + ' fps \u00b7 ' + (apu ? apu.debug() : ''); fpsT = t; fpsN = 0; }
+  }
+
+  $('gb-pause').onclick = function () {
+    running = !running; this.textContent = running ? 'Pause' : 'Resume';
+    if (running) { status(''); GBAPU.resume(); } else if (apu) apu.suspend();
+  };
+  $('gb-reset').onclick = function () { api.reset(); ppu.clear(); GBAPU.resume(); running = true; $('gb-pause').textContent = 'Pause'; status(''); };
+  function setMute(b) { GBAPU.setMuted(b); $('gb-mute').textContent = 'Sound: ' + (b ? 'off' : 'on'); }
+  let muted = false;
+  $('gb-mute').onclick = function () { muted = !muted; setMute(muted); GBAPU.resume(); this.blur(); };
+  $('gb-vol').oninput = function () { GBAPU.setVolume(this.value / 100); };
+  addEventListener('keydown', e => { if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey) { muted = !muted; setMute(muted); } });
+  ['pointerdown', 'keydown', 'touchstart'].forEach(ev => addEventListener(ev, () => GBAPU.resume()));
+  //          // autoplay-policy fallback
+  $('gb-palette').onchange = function () { ppu.setPalette(this.value); this.blur(); };
+  $('gb-scale').onchange = function () { setScale(this.value); this.blur(); };
+
+  $('gb-file').onchange = function () { loadFile(this.files[0]); this.value = ''; };
+  $('gb-save').onclick = function () {
+    if (!lastCode) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([lastCode], { type: 'text/javascript' }));
+    a.download = lastName; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  $('gb-load').onclick = function () { $('gb-file').click(); };
+  addEventListener('dragover', e => e.preventDefault());
+  addEventListener('drop', e => { e.preventDefault(); loadFile(e.dataTransfer.files[0]); });
+  status('Choose or drop a .gb file to begin.');
+})();
+</script>
+</body>
+</html>
