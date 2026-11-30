@@ -95,22 +95,22 @@ function computeFiller(d, minRun = 8) {
 // decode as clean straight-line code (no illegal opcode, no filler/padding, no header) up to a terminator.  Graphics, text and
 // the header are excluded by those checks.  Output is a candidate list; discover() seeds it AFTER real code so real code wins.
 function scanCandidates(rom, opts = {}) {
-  const data = rom.data, size = data.length, banks = rom.banks, filler = opts.filler || computeFiller(data), ILL = OP.ILLEGAL, cover = opts.cover || null;
+  const data = rom.data, size = data.length, banks = rom.banks, filler = opts.filler || computeFiller(data), ILL = OP.ILLEGAL, cover = opts.cover || null, DT = opts.dispatch || null;
   const offOfT = (tb, w) => w < 0x4000 ? w : tb * 0x4000 + (w - 0x4000);
   const cpuAddr = (off) => off < 0x4000 ? off : 0x4000 + (off & 0x3FFF);
-  const memo = new Int8Array(size);
-  function code(off, limit = 32) {
+  const memo = new Int8Array(size), memoL = new Int8Array(size);
+  function code(off, limit = 32, loose = false) {   // loose: long handlers with only conditional exits are fine
               // clean straight-line decode that REACHES a terminator
-    if (off < 0 || off >= size) return false; if (memo[off]) return memo[off] === 1;
+    const M = loose ? memoL : memo; if (off < 0 || off >= size) return false; if (M[off]) return M[off] === 1;
     let o = off, ok = true; const end = o < 0x4000 ? 0x4000 : ((o >> 14) + 1) << 14;
     for (let n = 0; n < limit; n++) {
       if (o >= end || filler[o]) { ok = false; break; }
       const op = data[o]; if (ILL.has(op)) { ok = false; break; }
       const len = LEN[op], kd = KIND[op]; if (o + len > end) { ok = false; break; }
       if (kd === K.JP || kd === K.JR || kd === K.RET || kd === K.RETI || kd === K.JPHL) break;
-      o += len; if (n === limit - 1) ok = false;
+      o += len; if (n === limit - 1) ok = loose;
     }
-    memo[off] = ok ? 1 : 2; return ok;
+    M[off] = ok ? 1 : 2; return ok;
   }
   const out = [], stats = { tableRuns: 0, tableTargets: 0, trampolines: 0, trampolineSites: 0 };
   const byKey = new Map(); function add(pc, bank, why, score = 1) { const k = (bank === null ? 0 : bank) * 65536 + pc; const e = byKey.get(k); if (e) { if (score > e.score) e.score = score; return; } const n = { pc, bank, why, score }; byKey.set(k, n); out.push(n); }
@@ -133,14 +133,16 @@ function scanCandidates(rom, opts = {}) {
         const W = ptrs.map((p) => data[p] | (data[p + 1] << 8));
         const referenced = ptrs.some((p) => refs.has(cpuAddr(p)) || (S > 2 && refs.has(cpuAddr(p - 1))));
         const need = referenced ? MINREF : (S > 2 ? MINREC : MINRUN);
-        if (ptrs.length >= need) {
+        if (ptrs.length >= MINREF) {
           const accepted = [];                                   // [bank|null, startIdx, endIdx)
           for (let b = 0; b < banks; b++) {
-            const ok = W.map((w) => { if (w < 0x4000) return code(w); if (b === 0) return false; const t = offOfT(b, w); return t < size && code(t); });
+            let hits = 0; if (DT) for (const w of W) if (DT.has((w < 0x4000 ? 0 : b) * 65536 + w)) hits++;
+            const needB = hits >= 2 ? MINREF : need;      // table entries the trace saw JP (HL) dispatch to: strong evidence, accept short runs
+            const lo = hits >= 2, ok = W.map((w) => { if (w < 0x4000) return lo ? code(w, 64, true) : code(w); if (b === 0) return false; const t = offOfT(b, w); return t < size && (lo ? code(t, 64, true) : code(t)); });
             for (let i = 0; i < W.length;) {
               if (!ok[i]) { i++; continue; }
               let j = i; while (j < W.length && ok[j]) j++;
-              if (j - i >= need && new Set(W.slice(i, j)).size >= 3) accepted.push([b, i, j]);
+              if (j - i >= needB && new Set(W.slice(i, j)).size >= 3) accepted.push([b, i, j]);
               i = j;
             }
           }
@@ -148,9 +150,9 @@ function scanCandidates(rom, opts = {}) {
           const byRun = new Map(); for (const [b, i, j] of accepted) { const k = i + ':' + j; if (!byRun.has(k)) byRun.set(k, { i, j, banks: [] }); byRun.get(k).banks.push(b); }
           for (const g of byRun.values()) {
             const seg = W.slice(g.i, g.j), allLow = seg.every((w) => w < 0x4000);
-            if (!allLow && g.banks.length > 4) continue;       // ambiguous: too many banks fit
+            let bl = g.banks; if (!allLow && bl.length > 4) { if (bl.includes(r)) bl = [r]; else continue; }   // ambiguous: prefer the table's own bank
             stats.tableRuns++;
-            const sc = seg.length * (referenced ? 4 : 1); for (const w of seg) { if (w < 0x4000) { add(w, null, 'table', sc); stats.tableTargets++; } else for (const b of g.banks) { add(w, b, 'table', sc); stats.tableTargets++; } }
+            const sc = seg.length * (referenced ? 4 : 1); for (const w of seg) { if (w < 0x4000) { add(w, null, 'table', sc); stats.tableTargets++; } else for (const b of bl) { add(w, b, 'table', sc); stats.tableTargets++; } }
           }
         }
       }
@@ -168,6 +170,28 @@ function scanCandidates(rom, opts = {}) {
       stats.trampolineSites++; add(g.w, g.b, 'bankcall', 1e6);
       const c = g.a + 3, end = g.p < 0x4000 ? 0x4000 : ((g.p >> 14) + 1) << 14;   // continuation after the 3 inline bytes
       if (c < end && code(c)) add(cpuAddr(c), c < 0x4000 ? null : c >> 14, 'bankcall-return', 1e6);
+    }
+  }
+  // (3) learned pointer fields: in script/object streams a pointer follows a command byte.  A prefix byte whose following words are
+  // often handlers the trace saw JP (HL) dispatch to (>=2 distinct words and >=30% of all such pointer hits) marks a pointer field; every word after it
+  // that decodes as clean code (in the banks those dispatches landed in) becomes a candidate.
+  if (DT && DT.size >= 2) {
+    const byW = new Map(); for (const k of DT) { const w = k & 0xFFFF, b = k >>> 16; if (!byW.has(w)) byW.set(w, []); byW.get(w).push(b); }
+    const ctx = new Array(256).fill(null);
+    for (let p = 1; p + 1 < size; p++) {
+      const w = data[p] | (data[p + 1] << 8); if (w < 0x150 || w >= 0x8000) continue;
+      const c = ctx[data[p - 1]] || (ctx[data[p - 1]] = { n: 0, hit: 0, words: new Set(), banks: new Map() });
+      c.n++; const bs = byW.get(w); if (bs) { c.hit++; c.words.add(w); for (const b of bs) c.banks.set(b, (c.banks.get(b) || 0) + 1); }
+    }
+    stats.learnedContexts = 0; let totalHit = 0; for (const c of ctx) if (c) totalHit += c.hit;
+    for (let x = 0; x < 256; x++) {
+      const c = ctx[x]; if (!c || c.words.size < 2 || c.hit < 3 || c.hit < 0.3 * totalHit) continue;   // this prefix byte carries a big share of all dispatch-target pointers
+      const bl = [...c.banks.entries()].filter((e) => e[0] > 0).sort((a, b) => b[1] - a[1]).slice(0, 3).map((e) => e[0]);
+      stats.learnedContexts++; (stats.learnedInfo = stats.learnedInfo || []).push({ prefix: x, banks: bl, hits: c.hit, words: c.words.size, total: totalHit });
+      for (let p = 1; p + 1 < size; p++) {
+        if (data[p - 1] !== x) continue; const w = data[p] | (data[p + 1] << 8); if (w < 0x150 || w >= 0x8000) continue;
+        if (w < 0x4000) { if (code(w, 64, true)) add(w, null, 'learned', 50); } else for (const b of bl) if (b < banks && code(offOfT(b, w), 64, true)) add(w, b, 'learned', 50);
+      }
     }
   }
   out.sort((a, b) => b.score - a.score);
@@ -638,7 +662,10 @@ function discover(rom, opts = {}) {
   }
   fix();
   if (opts.speculative && !stats.truncated) {          // whole-ROM mode: seed table/trampoline candidates after real code has claimed its bytes
-    phase = 'seed'; const sc = scanCandidates(rom, { filler, cover, onProgress: opts.onProgress }); let ci = 0; stats.specScan = sc.stats; stats.specCandidates = sc.entries.length; stats.specSeeded = 0;
+    phase = 'seed';
+    const DTs = new Set(); if (opts.trace && opts.trace.pred) for (const key of opts.trace.rom) { const p = opts.trace.pred.get(key); if (p === undefined || p < 0) continue; const po = offOf(p >> 16, p & 0xFFFF); if (po < size && KIND[data[po]] === K.JPHL) { const pc = key & 0xFFFF; DTs.add((pc < 0x4000 ? 0 : key >> 16) * 65536 + pc); } }
+    stats.specDispatchTargets = DTs.size;
+    const sc = scanCandidates(rom, { filler, cover, dispatch: DTs, onProgress: opts.onProgress }); let ci = 0; stats.specScan = sc.stats; stats.specCandidates = sc.entries.length; stats.specSeeded = 0;
     const maxSeeds = opts.specMax || +process.env.GB_SPECMAX || 40000;
     for (const c of sc.entries) { ci++; if (stats.specSeeded >= maxSeeds) break; const off = offOf(c.bank === null ? 0 : c.bank, c.pc); if (off >= size || istart[off] || cover[off] === 2) continue; seed(c.pc, c.bank, 'speculative-' + c.why); stats.specSeeded++; if (opts.onProgress && stats.specSeeded % 1000 === 0) { fix(); opts.onProgress({ phase: 'seed', frac: Math.min(1, ci / sc.entries.length), insns: nIns }); } }
     fix();
@@ -1341,14 +1368,32 @@ module.exports = { trace, defaultPad };
 
 });
 
-function parseHist(h){return h}
+const CACHE={};
+function mkpad(seed){const R=[];let sd=seed>>>0,left=0,cur=0,strat=0;const rnd=()=>{sd=(Math.imul(sd,1103515245)+12345)>>>0;return sd>>>8};
+ return f=>{while(R.length<=f){const i=R.length;if(i%1500===0)strat=rnd()%4;
+  if(left--<=0){const r=rnd();const d=r%6,dm=d<4?[16,32,64,128][d]:0;
+   if(strat===0){left=4+(r>>3)%30;cur=dm|(((r>>9)&1)?1:0)|(((r>>10)%5===0)?2:0)|(((r>>11)%25===0)?4:0)}
+   else if(strat===1){left=1+(r>>3)%3;cur=dm|(((r>>9)&1)?1:0)|(((r>>10)&1)?2:0)}
+   else if(strat===2){left=40+(r>>3)%160;cur=dm|(((r>>9)%3===0)?1:0)}
+   else{left=20+(r>>3)%100;cur=(r>>9)%4===0?dm|((r>>12)&3):0}}
+  R.push(cur|(i%120>=100&&i%120<106?8:0)|(i%900>=700&&i%900<704&&strat>=2?4:0))}return R[f]}}
+function mergeT(a,b){if(!a)return b;for(const k of b.rom)if(!a.rom.has(k)){a.rom.add(k);a.pred.set(k,b.pred.get(k))}for(const e of b.ram)if(!a.ram.has(e[0]))a.ram.set(e[0],e[1]);return a}
 onmessage=function(ev){try{
-  const {rom:buf,hist,extra,id,full,entries}=ev.data;const {parseRom}=__req('rom'),{discover}=__req('discover'),{generate}=__req('codegen'),{trace,defaultPad}=__req('trace');
-  const rom=parseRom(new Uint8Array(buf),'rom');const H=hist?new Uint8Array(hist):new Uint8Array(0),n=H.length+extra;
-  const W=full?{trace:[0,.15],analyze:[.15,.3],scan:[.3,.45],seed:[.45,.95],gen:[.95,1]}:{trace:[0,.4],analyze:[.4,.95],gen:[.95,1]};let curP=0;const P=(ph,f,x)=>{const r=W[ph];curP=r[0]+(r[1]-r[0])*(f||0);postMessage(Object.assign({id,p:curP,ph},x||{}))};
-  postMessage({id,msg:'tracing '+n+' frames'});
-  const RP=[];let sd=12345,left=0,cur=0;function rpad(f){while(RP.length<=f){if(left--<=0){sd=(sd*1103515245+12345)>>>0;const r=sd>>>8;left=4+(r%30);const d=(r>>5)%6;let m=d<4?[0x10,0x20,0x40,0x80][d]:0;if((r>>9)%2)m|=1;if((r>>10)%5===0)m|=2;if((r>>11)%25===0)m|=4;cur=m}RP.push(cur)}return RP[f]|(defaultPad(f)&8)}
-  const tr=trace(rom,n,{pad:f=>{if(!(f%100))P('trace',f/n,{info:'running the game headless, frame '+f+' of '+n});return f<H.length?H[f]:rpad(f-H.length)}});
+  const {rom:buf,hist,extra,id,full,entries,prev,rkey}=ev.data;
+  const {parseRom}=__req('rom'),{discover}=__req('discover'),{generate}=__req('codegen'),{trace}=__req('trace');
+  const rom=parseRom(new Uint8Array(buf),'rom');
+  const H=hist?new Uint8Array(hist):new Uint8Array(0),PV=(prev||[]).map(x=>new Uint8Array(x));
+  const C=CACHE[rkey||'x']||(CACHE[rkey||'x']={}),EXPL=10000;
+  const W=full?{trace:[0,.3],analyze:[.3,.4],scan:[.4,.5],seed:[.5,.95],gen:[.95,1]}:{trace:[0,.4],analyze:[.4,.95],gen:[.95,1]};
+  let curP=0;const P=(ph,f,x)=>{const r=W[ph];curP=r[0]+(r[1]-r[0])*Math.min(1,f||0);postMessage(Object.assign({id,p:curP,ph},x||{}))};
+  const sig=p=>'p'+p.length+':'+p[p.length>>1]+':'+p[p.length-1]+':'+p[p.length>>2];
+  let total=H.length+extra,done=0;for(const p of PV)if(!C[sig(p)])total+=p.length+500;if(full&&!C.expl)total+=2*EXPL;
+  const runT=(len,padf,label)=>{const t=trace(rom,len,{pad:f=>{if(!(f%200))P('trace',(done+f)/total,{info:label+', frame '+f+' of '+len});return padf(f)}});done+=len;delete t.gb;return t};
+  postMessage({id,msg:'tracing the game headless'});
+  const G0=mkpad(12345),G1=mkpad(777);
+  let tr=runT(H.length+extra,f=>f<H.length?H[f]:G0(f-H.length),'this session');
+  for(const p of PV){const k=sig(p);if(!C[k])C[k]=runT(p.length+500,f=>f<p.length?p[f]:G1(f-p.length),'your earlier sessions');tr=mergeT(tr,C[k])}
+  if(full){if(!C.expl){let e=null;for(const sd of [11,23])e=mergeT(e,runT(EXPL,mkpad(sd),'exploring inputs'));C.expl=e}tr=mergeT(tr,C.expl)}
   postMessage({id,msg:full?'scanning whole ROM + discovering code (slow, be patient)':'discovering code (can take a few seconds)'});
   const d=discover(rom,{entries:entries||[],trace:tr,speculative:!!full,onProgress:o=>{if(o.tick){if(o.phase==='analyze'&&curP<W.analyze[0])P('analyze',0);postMessage({id,p:curP,busy:1,info:o.insns+' instructions found'})}else if(o.phase==='scan')P('scan',o.frac,{info:'scanning ROM for jump tables'});else if(o.phase==='seed')P('seed',o.frac,{info:o.insns+' instructions found'})}});
   P('gen',0,{info:'generating JS'});postMessage({id,msg:'generating JS'});
@@ -1538,10 +1583,15 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { createAP
 (function(){
 const $=id=>document.getElementById(id),wrap=$('wrap'),ov=$('ov'),ovt=$('ovt'),stat=$('stat'),cv=$('lcd'),g=cv.getContext('2d'),img=g.createImageData(160,144),px32=new Uint32Array(img.data.buffer);
 const workerSrc=document.getElementById('wsrc').textContent;
-let curSrc=null,curTitle='',romHash='',worker=null,gen=0,S=null,romBuf=null,keys=0,touch=0,palIdx=0,mutes=[0,0,0,0];
+let curSrc=null,curTitle='',romHash='',sessId=0,workerBusy=false,worker=null,gen=0,S=null,romBuf=null,keys=0,touch=0,palIdx=0,mutes=[0,0,0,0];
 let actx=null; // created on first user gesture (drop/click counts)
 function say(t,err){stat.textContent=t;stat.style.color=err?'#f66':''}
 function stop(){if(S){S.dead=true;S=null}}
+function rleEnc(H,n){const o=[];let i=0;while(i<n){let j=i;while(j<n&&H[j]===H[i]&&j-i<255)j++;o.push(H[i],j-i);i=j}let s='';for(let k=0;k<o.length;k+=8192)s+=String.fromCharCode.apply(null,o.slice(k,k+8192));return btoa(s)}
+function rleDec(b){const s=atob(b),out=[];for(let i=0;i+1<s.length;i+=2){const p=s.charCodeAt(i),c=s.charCodeAt(i+1);for(let k=0;k<c;k++)out.push(p)}return Uint8Array.from(out)}
+const SK=()=>'gb2js:sess:'+romHash,MAXF=60000,TOTF=45000;
+function saveSession(id,H,n){if(!romHash||n<300)return;try{n=Math.min(n,MAXF);let L=JSON.parse(localStorage.getItem(SK())||'[]').filter(x=>x.id!==id);L.unshift({id:id,n:n,d:rleEnc(H,n)});let tot=0;L=L.filter((x,i)=>{tot+=x.n;return i===0||tot<=TOTF}).slice(0,4);localStorage.setItem(SK(),JSON.stringify(L))}catch(e){}}
+function loadPrev(){try{return JSON.parse(localStorage.getItem(SK())||'[]').filter(x=>x.id!==sessId).map(x=>rleDec(x.d))}catch(e){return[]}}
 function ensureAudio(){if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});if(actx.state==='suspended')actx.resume()}
 function hashRom(buf){const u=new Uint8Array(buf);let a=0x811c9dc5,b=0x1b873593;for(let i=0;i<u.length;i++){a=Math.imul(a^u[i],16777619);b=Math.imul(b+u[i]+i,0x85ebca6b)^(b>>>13)}return (a>>>0).toString(16).padStart(8,'0')+(b>>>0).toString(16).padStart(8,'0')+u.length.toString(16)}
 const EK=()=>'gb2js:entries:'+romHash;
@@ -1555,18 +1605,18 @@ function importJs(src,name){
   ensureAudio();say('loaded compiled .js - no recompile needed');play(src,null,title||name);
 }
 function loadFile(f){const isJs=/[.]js$/i.test(f.name),r=new FileReader();
-  r.onload=()=>{stop();if(isJs)importJs(r.result,f.name.replace(/[.]js$/i,''));else{romBuf=r.result;romHash=hashRom(romBuf);compile(null,4000,true)}};
+  r.onload=()=>{if(S&&S.save)S.save();stop();sessId=Date.now();if(isJs)importJs(r.result,f.name.replace(/[.]js$/i,''));else{romBuf=r.result;romHash=hashRom(romBuf);compile(null,4000,true)}};
   if(isJs)r.readAsText(f);else r.readAsArrayBuffer(f)}
-function compile(hist,extra,fresh){
-  if(worker)worker.terminate();const id=++gen;ov.style.display='flex';ovt.textContent=fresh?($('full').checked?'Compiling whole ROM… (slow)':'Compiling ROM…'):'Found new code — recompiling…';
+function compile(hist,extra,fresh,why){
+  if(worker&&workerBusy){worker.terminate();worker=null}const id=++gen;workerBusy=true;ov.style.display='flex';ovt.textContent=fresh?($('full').checked?'Compiling whole ROM… (slow)':'Compiling ROM…'):'Found new code'+(why?' ('+why+')':'')+' — recompiling…';
   ensureAudio();
-  worker=new Worker(URL.createObjectURL(new Blob([workerSrc],{type:'text/javascript'})));const t0=performance.now();const bar=$('pb'),pbt=$('pbt');bar.style.display='block';bar.firstChild.style.width='0';bar.classList.remove('busy');pbt.textContent='';
+  if(!worker)worker=new Worker(URL.createObjectURL(new Blob([workerSrc],{type:'text/javascript'})));const t0=performance.now();const bar=$('pb'),pbt=$('pbt');bar.style.display='block';bar.firstChild.style.width='0';bar.classList.remove('busy');pbt.textContent='';
   worker.onmessage=e=>{const m=e.data;if(m.id!==id)return;
     if(m.p!==undefined){bar.style.display='block';bar.firstChild.style.width=(m.p*100).toFixed(1)+'%';bar.classList.toggle('busy',!!m.busy);pbt.textContent=Math.round(m.p*100)+'%  -  '+(m.info||'')+'  -  '+((performance.now()-t0)/1000).toFixed(0)+' s'}
     else if(m.msg){say(m.msg+' …');ovt.textContent=(fresh?'Compiling ROM…':'Recompiling…')+'\n'+m.msg;ovt.style.whiteSpace='pre-line'}
-    else if(m.error){bar.style.display='none';pbt.textContent='';ov.style.display='flex';ovt.textContent='Compile failed';say(m.error.split('\n')[0],true);console.error(m.error)}
-    else if(m.done){bar.style.display='none';pbt.textContent='';say('compiled in '+((performance.now()-t0)/1000).toFixed(1)+' s ('+m.stats.insns+' insns)');play(m.source,hist,m.title)}};
-  worker.postMessage({id,rom:romBuf.slice(0),hist:hist?hist.buffer.slice(0,hist.length):null,extra,full:$('full').checked,entries:loadEntries()});
+    else if(m.error){workerBusy=false;bar.style.display='none';pbt.textContent='';ov.style.display='flex';ovt.textContent='Compile failed';say(m.error.split('\n')[0],true);console.error(m.error)}
+    else if(m.done){workerBusy=false;bar.style.display='none';pbt.textContent='';say('compiled in '+((performance.now()-t0)/1000).toFixed(1)+' s ('+m.stats.insns+' insns)');play(m.source,hist,m.title)}};
+  worker.postMessage({id,rom:romBuf.slice(0),hist:hist?hist.buffer.slice(0,hist.length):null,extra,full:$('full').checked,entries:loadEntries(),prev:loadPrev().map(u=>u.buffer),rkey:romHash});
 }
 function play(src,hist,title){
   curSrc=src;curTitle=title||'';$('dl').disabled=false;
@@ -1595,15 +1645,16 @@ function play(src,hist,title){
       const s=actx.createBufferSource();s.buffer=buf;s.connect(actx.destination);if(nextT<actx.currentTime)nextT=actx.currentTime+0.02;s.start(nextT);nextT+=n/actx.sampleRate}
     fpsN++;
   }
-  st.tries=(hist&&hist.tries)||0;
+  st.tries=(hist&&hist.tries)||0;let lastSave=performance.now();st.save=()=>saveSession(sessId,H,hn);
   function loop(){
     if(st.dead)return;requestAnimationFrame(loop);if(st.paused)return;
     try{let k=0;while(nextT-actx.currentTime<0.08&&k++<3)frame()}
-    catch(e){st.paused=true;console.error(e);if(e.untranslated&&e.untranslated.bank>=0)saveEntry(e.untranslated.bank,e.untranslated.pc);
-      if(e.untranslated&&st.tries<10&&hn<H.length-1){ // trace everything played so far (incl. this frame) + more, recompile, fast-forward, continue
-        const h=H.slice(0,hn);h.tries=st.tries+1;st.dead=true;compile(h,2000+500*h.tries,false);return}
+    catch(e){st.paused=true;console.error(e);const u=e.untranslated;if(u&&u.bank>=0)saveEntry(u.bank,u.pc);
+      if(u&&st.tries<($('full').checked?25:10)&&hn<H.length-1){ // trace everything played so far (incl. this frame) + more, recompile, fast-forward, continue
+        const why=(u.bank<0?'RAM code':'bank '+u.bank)+' pc 0x'+u.pc.toString(16);(window.gb2jsMisses=window.gb2jsMisses||[]).push(why+' '+(e.message||''));console.warn('gb2js missing code: '+why);
+        const h=H.slice(0,hn);h.tries=st.tries+1;st.dead=true;saveSession(sessId,H,hn);compile(h,($('full').checked?4000:2000)+500*h.tries,false,why);return}
       say('STOPPED: '+e.message,true);return}
-    const now=performance.now();if(now-fpsT>1000){say((fpsN*1000/(now-fpsT)).toFixed(1)+' fps  '+fpsTxt+(st.tries?'  (recompiled x'+st.tries+')':''));fpsN=0;fpsT=now}
+    const now=performance.now();if(now-lastSave>5000){lastSave=now;st.save()}if(now-fpsT>1000){say((fpsN*1000/(now-fpsT)).toFixed(1)+' fps  '+fpsTxt+(st.tries?'  (recompiled x'+st.tries+')':''));fpsN=0;fpsT=now}
   }
   requestAnimationFrame(loop);
 }
@@ -1620,7 +1671,8 @@ ov.addEventListener('click',()=>$('file').click());$('file').addEventListener('c
 addEventListener('dragover',e=>{e.preventDefault();wrap.classList.add('drag')});addEventListener('dragleave',()=>wrap.classList.remove('drag'));
 addEventListener('drop',e=>{e.preventDefault();wrap.classList.remove('drag');const f=e.dataTransfer.files[0];if(f)loadFile(f)});
 $('full').checked=(function(){try{return localStorage.getItem('gb2js:full')==='1'}catch(e){return false}})();
-$('full').addEventListener('change',()=>{try{localStorage.setItem('gb2js:full',$('full').checked?'1':'0')}catch(e){}if(romBuf){stop();compile(null,4000,true)}});
+$('full').addEventListener('change',()=>{try{localStorage.setItem('gb2js:full',$('full').checked?'1':'0')}catch(e){}if(romBuf){if(S&&S.save)S.save();stop();sessId=Date.now();compile(null,4000,true)}});
+addEventListener('pagehide',()=>{if(S&&S.save)S.save()});
 $('dl').addEventListener('click',()=>{if(!curSrc)return;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([curSrc],{type:'text/javascript'}));a.download=((curTitle||'game').replace(/[^A-Za-z0-9_.-]+/g,'_')||'game')+'.compiled.js';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)});
 })();</script>
 </body></html>
