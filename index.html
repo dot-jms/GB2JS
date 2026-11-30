@@ -1,179 +1,1626 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Game Boy (gb2js)</title>
-<style>
-  :root { color-scheme: dark; }
-  [hidden] { display: none !important; }
-  body { margin: 0; min-height: 100vh; background: #14161a; color: #d7dae0;
-         font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 40px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
-  h1 { margin: 0; font-size: 20px; font-weight: 600; }
-  #gb-sub { margin: -8px 0 0; color: #8b93a1; font-size: 13px; }
-  #gb-screen { width: 640px; height: 576px; max-width: 100%; image-rendering: pixelated; background: #e0f8d0;
-               border: 10px solid #2a2e36; border-radius: 6px; box-sizing: content-box; }
-  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
-  button, select, input[type=file] { background: #232830; color: inherit; border: 1px solid #3a404b; border-radius: 6px; padding: 6px 12px; font: inherit; }
-  button { cursor: pointer; } button:hover { background: #2c323c; }
-  #gb-status { margin: 0; min-height: 1.5em; color: #8b93a1; font-size: 13px; text-align: center; }
-  #gb-loader { text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center; }
-  table { border-collapse: collapse; font-size: 13px; }
-  td { padding: 2px 14px; } td:first-child { text-align: right; color: #8b93a1; }
-  kbd { background: #232830; border: 1px solid #3a404b; border-radius: 4px; padding: 0 6px; font: 12px ui-monospace, monospace; }
-</style>
-</head>
-<body>
-<main>
-  <h1 id="gb-title">Game Boy</h1>
-  <p id="gb-sub"></p>
-
-  <div id="gb-loader">
-    <p>Choose a Game Boy ROM (<code>.gb</code> / <code>.gbc</code>) or drop it anywhere on this page.<br>
-       It is recompiled right here in your browser &mdash; nothing is uploaded.</p>
-    <input type="file" id="gb-file" accept=".gb,.gbc,.bin,.rom,.js,text/javascript">
-  </div>
-
-  <div id="gb-game" hidden>
-    <canvas id="gb-screen" width="160" height="144"></canvas>
-  </div>
-  <div class="bar" id="gb-controls" hidden>
-    <button id="gb-pause">Pause</button>
-    <button id="gb-reset">Reset</button>
-    <select id="gb-palette" title="Palette">
-      <option value="green">Green</option><option value="classic">Classic DMG</option><option value="gray">Grayscale</option>
-    </select>
-    <select id="gb-scale" title="Scale">
-      <option value="2">2x</option><option value="3">3x</option><option value="4" selected>4x</option><option value="5">5x</option>
-    </select>
-    <button id="gb-load">Load ROM&hellip;</button>
-    <button id="gb-mute" title="Mute / unmute (M)">Sound: on</button>
-    <input type="range" id="gb-vol" min="0" max="100" value="60" title="Volume" style="width:80px">
-    <button id="gb-save" title="Download the recompiled JavaScript for this ROM">Download .js</button>
-    <span id="gb-fps"></span>
-  </div>
-  <p id="gb-status"></p>
-
-  <table>
-    <tr><td>D-pad</td><td><kbd>&larr;</kbd> <kbd>&uarr;</kbd> <kbd>&darr;</kbd> <kbd>&rarr;</kbd></td></tr>
-    <tr><td>A / B</td><td><kbd>X</kbd> / <kbd>Z</kbd></td></tr>
-    <tr><td>Start / Select</td><td><kbd>Enter</kbd> / <kbd>Shift</kbd> or <kbd>Backspace</kbd></td></tr>
-  </table>
-</main>
-
-<script src="gb2js.js"></script>
-<script src="ppu.js"></script>
-<script src="apu.js"></script>
-<script>
-(function () {
-  'use strict';
-  // Everything lives in this closure: the generated game.js declares many globals (rom, m, r, w, rt, ...).
-  const $ = id => document.getElementById(id);
-  const FRAME_MS = 1000 / 59.7275, CYCLES_PER_FRAME = 70224;
-  let api = null, ppu = null, apu = null, running = false, acc = 0, last = 0, fpsT = 0, fpsN = 0, keysBound = false, looping = false, lastCode = '', lastName = 'game.js';
-
-  const status = msg => { $('gb-status').textContent = msg || ''; };
-
-  function loadScript(url, onFail) {
-    const s = document.createElement('script');
-    s.src = url;
-    s.onload = function () { start(); };
-    s.onerror = onFail || function () { status('Could not load the script.'); };
-    document.head.appendChild(s);
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>gb2js</title><style>body{margin:0;background:#111;color:#ccc;font:14px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;min-height:100vh}
+#wrap{position:relative;margin-top:12px}canvas{display:block;width:min(92vw,calc((100vh - 170px)*160/144),960px);aspect-ratio:160/144;image-rendering:pixelated;background:#000;border:4px solid #333;border-radius:6px}
+#ov{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;background:#000c;color:#fff;font-size:18px;cursor:pointer;text-align:center;border-radius:6px;padding:10px}
+#wrap.drag #ov{background:#246c}
+#stat{margin:8px;font-family:monospace;min-height:1.2em}#help{font-size:12px;opacity:.7;text-align:center;padding:0 10px}
+#tp{display:none;width:92vw;max-width:520px;justify-content:space-between;margin-top:10px;user-select:none;touch-action:none}
+@media(pointer:coarse){#tp{display:flex}}#tp div{display:grid;grid-template-columns:repeat(3,56px);grid-auto-rows:56px;gap:4px}
+#tp b{background:#333;border-radius:10px;display:flex;align-items:center;justify-content:center;font-weight:400}#tp b.on{background:#666}
+#pb{width:70%;max-width:340px;height:10px;background:#333;border-radius:5px;overflow:hidden;display:none}#pb i{display:block;height:100%;width:0;background:#6af;transition:width .15s}#pb.busy i{background:repeating-linear-gradient(45deg,#6af 0 10px,#49d 10px 20px);background-size:28px 28px;animation:pbs 1s linear infinite}@keyframes pbs{to{background-position:28px 0}}#pbt{font:12px monospace;opacity:.85;min-height:1.2em}
+#ctl{display:flex;gap:14px;align-items:center;flex-wrap:wrap;justify-content:center;margin-top:10px;font-size:13px}#ctl button{background:#333;color:#ddd;border:1px solid #555;border-radius:6px;padding:5px 10px;cursor:pointer}#ctl button:disabled{opacity:.4;cursor:default}</style></head><body><div id="wrap"><canvas id="lcd" width="160" height="144"></canvas><div id="ov"><div id="ovt">Drop a Game Boy ROM (.gb) or a compiled .js here<br><small>or click to choose a file</small></div><div id="pb"><i></i></div><div id="pbt"></div></div></div>
+<input type="file" id="file" accept=".gb,.gbc,.bin,.js" hidden>
+<div id="ctl"><label><input type="checkbox" id="full"> Compile whole ROM up front <small>(slower start, far fewer pauses)</small></label><button id="dl" disabled>Download compiled .js</button></div>
+<div id="stat"></div>
+<div id="help">Arrows = D-pad · Z = A · X = B · Enter = Start · Shift/Backspace = Select · Space = pause · P = palette · 1-4 = mute channel · drop another ROM any time</div>
+<div id="tp"><div><i></i><b data-b="64">▲</b><i></i><b data-b="32">◀</b><i></i><b data-b="16">▶</b><i></i><b data-b="128">▼</b><i></i></div>
+<div><b data-b="4" style="grid-column:1">SEL</b><b data-b="8">START</b><i></i><b data-b="2" style="grid-row:2">B</b><b data-b="1" style="grid-row:2">A</b></div></div>
+<script id="wsrc" type="text/plain">const __m={},__d={};
+function __def(n,f){__d[n]=f}
+function __req(n){n=n.replace(/^(\.\.?\/)+(lib\/|test\/)?/,'');if(n==='fs')return {readFileSync:()=>"'use strict';\n// gb2js RUNTIME TEMPLATE.  The code generator splices the translated region functions in at the marker below and\n// wraps this file in an output module.  Nothing here decodes or interprets Game Boy opcodes: it is bus + MBC + timers +\n// LCD timing + interrupts + HALT.  Components are synced LAZILY: `cy` counts completed T-cycles, `dl` is the absolute\n// cycle of the next event (timer overflow, LCD mode edge, serial done, ...); generated code compares `cy >= dl` after\n// every instruction and, only then, calls service().  Setting dl = 0 forces a service at the end of the current insn.\nfunction createGB(ROM, CFG) {\n  CFG = CFG || {};\n  const rom = ROM, nbanks = CFG.banks, mapper = CFG.mapper, ramBytes = CFG.ramBytes | 0;\n  const vram = new Uint8Array(0x2000), wram = new Uint8Array(0x2000), oam = new Uint8Array(0xA0);\n  const hram = new Uint8Array(0x80), io = new Uint8Array(0x80), eram = new Uint8Array(Math.max(ramBytes, 0x2000));\n  const hk = { line: null, vblank: null, apu: null, ppu: null };       // PPU/APU hooks (see README)\n  const C = { a: 0x01, b: 0, c: 0x13, d: 0, e: 0xD8, h: 0x01, l: 0x4D, fz: 1, fn: 0, fh: 1, fc: 1, sp: 0xFFFE, pc: 0x100 };\n  let ime = false, eiD = 0, halted = false, bkChg = false, dbgFn = null;\n  let cy = 0, lastT = 0, dl = 0, frames = 0, runLim = Infinity;\n  let iff = 0x01, ie = 0, div = 0xABCC, tima = 0, tma = 0, tac = 0;\n  let lcdc = 0x91, stat = 0, ly = 0, lyc = 0, lineCycles = 0, mode = 0, statLine = false;\n  let sb = 0, sc = 0, serialCnt = 0, serialOut = '', pad = 0, joyp = 0x30;\n  let bankIdx = 1, bank0Idx = 0, lo = 1, hi = 0, mbcMode = 0, ramEn = false, ramBank = 0, rtcSel = 0;\n  io[0x47] = 0xFC; io[0x48] = 0xFF; io[0x49] = 0xFF;\n  const TBIT = [9, 3, 5, 7];\n  let F0 = null, FR = null; const FB = [];\n\n  function untranslated(pc, extra) {\n    const bank = pc < 0x4000 ? 0 : pc < 0x8000 ? bankIdx : -1;\n    const e = new Error('untranslated code: bank ' + bank + ' pc 0x' + pc.toString(16) + (extra ? ' ' + extra : ''));\n    e.untranslated = { bank, pc, extra: extra || null }; return e;\n  }\n  function mkIdx(size, pcs) { const t = new Uint16Array(size); for (let i = 0; i < pcs.length; i++) t[pcs[i]] = i + 1; return t; }\n\n  // ---------------- bus ----------------\n  function rb(a) {\n    if (a < 0x4000) return rom[bank0Idx * 0x4000 + a];\n    if (a < 0x8000) return rom[bankIdx * 0x4000 + a - 0x4000];\n    if (a < 0xA000) return vram[a - 0x8000];\n    if (a < 0xC000) return ramRead(a);\n    if (a < 0xE000) return wram[a - 0xC000];\n    if (a < 0xFE00) return wram[a - 0xE000];\n    if (a < 0xFEA0) return oam[a - 0xFE00];\n    if (a < 0xFF00) return 0xFF;\n    if (a < 0xFF80) return ioRead(a & 0xFF);\n    return a === 0xFFFF ? ie : hram[a - 0xFF80];\n  }\n  function wb(a, v) {\n    v &= 255;\n    if (a < 0x8000) return mbcWrite(a, v);\n    if (a < 0xA000) { vram[a - 0x8000] = v; return; }\n    if (a < 0xC000) return ramWrite(a, v);\n    if (a < 0xFE00) { wram[(a - 0xC000) & 0x1FFF] = v; return; }\n    if (a < 0xFEA0) { oam[a - 0xFE00] = v; return; }\n    if (a < 0xFF00) return;\n    if (a < 0xFF80) return ioWrite(a & 0xFF, v);\n    if (a === 0xFFFF) { ie = v; dl = 0; } else hram[a - 0xFF80] = v;\n  }\n  function ramRead(a) {\n    if (mapper === 'mbc2') return ramEn ? (eram[a & 0x1FF] | 0xF0) : 0xFF;\n    if (!ramEn || !eram.length) return 0xFF;\n    if (mapper === 'mbc3' && rtcSel >= 8) return 0;\n    return eram[(ramBank * 0x2000 + (a - 0xA000)) % eram.length];\n  }\n  function ramWrite(a, v) {\n    if (mapper === 'mbc2') { if (ramEn) eram[a & 0x1FF] = v & 15; return; }\n    if (!ramEn || !eram.length) return;\n    if (mapper === 'mbc3' && rtcSel >= 8) return;\n    eram[(ramBank * 0x2000 + (a - 0xA000)) % eram.length] = v;\n  }\n  function mbcWrite(a, v) {\n    const n = nbanks, ob = bankIdx;\n    switch (mapper) {\n      case 'mbc1':\n        if (a < 0x2000) ramEn = (v & 15) === 10; else if (a < 0x4000) lo = v & 0x1F;\n        else if (a < 0x6000) hi = v & 3; else mbcMode = v & 1;\n        { const l = lo || 1; bankIdx = ((hi << 5) | l) % n; bank0Idx = mbcMode ? ((hi << 5) % n) : 0; ramBank = mbcMode ? hi : 0; }\n        break;\n      case 'mbc2':\n        if (a < 0x4000) { if (a & 0x100) bankIdx = ((v & 15) || 1) % n; else ramEn = (v & 15) === 10; }\n        break;\n      case 'mbc3':\n        if (a < 0x2000) ramEn = (v & 15) === 10; else if (a < 0x4000) bankIdx = ((v & 0x7F) || 1) % n;\n        else if (a < 0x6000) { rtcSel = v; ramBank = v & 3; }\n        break;\n      case 'mbc5':\n        if (a < 0x2000) ramEn = (v & 15) === 10; else if (a < 0x3000) lo = v; else if (a < 0x4000) hi = v & 1;\n        else if (a < 0x6000) ramBank = v & 15;\n        if (a >= 0x2000 && a < 0x4000) bankIdx = ((hi << 8) | lo) % n;\n        break;\n    }\n    if (bank0Idx !== 0) throw new Error('unsupported: MBC1 mode-1 remap of bank 0 (bank0Idx=' + bank0Idx + ')');\n    if (bankIdx !== ob) bkChg = true;\n  }\n  function ioRead(a) {\n    switch (a) {\n      case 0x00: { const sel = joyp & 0x30; let v = 0x0F; if (!(sel & 0x10)) v &= ~(pad >> 4) & 0x0F; if (!(sel & 0x20)) v &= ~pad & 0x0F; return 0xC0 | sel | v; }\n      case 0x01: sync(); return sb; case 0x02: sync(); return sc | 0x7E;\n      case 0x04: sync(); return (div >> 8) & 255; case 0x05: sync(); return tima; case 0x06: return tma; case 0x07: return tac | 0xF8;\n      case 0x0F: sync(); return iff | 0xE0;\n      case 0x40: return lcdc;\n      case 0x41: sync(); return 0x80 | (stat & 0x78) | (ly === lyc ? 4 : 0) | ((lcdc & 0x80) ? mode : 0);\n      case 0x44: sync(); return ly; case 0x45: return lyc;\n      default: return io[a];\n    }\n  }\n  function timaInc() { if (++tima > 255) { tima = tma; iff |= 4; } }\n  function ioWrite(a, v) {\n    switch (a) {\n      case 0x00: joyp = v & 0x30; return;\n      case 0x01: sync(); sb = v; return;\n      case 0x02: sync(); sc = v; if ((v & 0x81) === 0x81) { serialOut += String.fromCharCode(sb); serialCnt = 4096; dl = 0; } return;\n      case 0x04: sync(); if ((tac & 4) && (div & (1 << TBIT[tac & 3]))) timaInc(); div = 0; dl = 0; return;\n      case 0x05: sync(); tima = v; dl = 0; return; case 0x06: sync(); tma = v; dl = 0; return;\n      case 0x07: sync(); tac = v & 7; dl = 0; return;\n      case 0x0F: sync(); iff = v & 0x1F; dl = 0; return;\n      case 0x40: sync(); if (!(v & 0x80) && (lcdc & 0x80)) { ly = 0; lineCycles = 0; mode = 0; } lcdc = v; dl = 0; io[0x40] = v; if (hk.ppu) hk.ppu(0xFF40, v, cy); return;\n      case 0x41: sync(); stat = v & 0x78; dl = 0; return;\n      case 0x44: return; case 0x45: sync(); lyc = v; dl = 0; return;\n      case 0x46: { const s = v << 8; for (let i = 0; i < 0xA0; i++) oam[i] = rb(s + i); io[0x46] = v; return; }\n      default:\n        io[a] = v;\n        if (a >= 0x10 && a < 0x40) { if (hk.apu) hk.apu(0xFF00 | a, v, cy); } else if (a >= 0x42 && a <= 0x4B) { if (hk.ppu) hk.ppu(0xFF00 | a, v, cy); }\n    }\n  }\n\n  // ---------------- lazy component sync ----------------\n  function advance(c) {\n    const old = div; div = (old + c) & 0xFFFF;\n    if (tac & 4) {\n      const period = 2 << TBIT[tac & 3];\n      const n = Math.floor((old + c) / period) - Math.floor(old / period);\n      for (let i = 0; i < n; i++) timaInc();\n    }\n    if (serialCnt > 0) { serialCnt -= c; if (serialCnt <= 0) { serialCnt = 0; sc &= 0x7F; sb = 0xFF; iff |= 8; } }\n    if (lcdc & 0x80) {\n      lineCycles += c;\n      while (lineCycles >= 456) {\n        lineCycles -= 456; ly++;\n        if (ly === 154) { ly = 0; frames++; dl = 0; }\n        if (ly === 144) { iff |= 1; if (hk.vblank) hk.vblank(); }\n        if (hk.line) hk.line(ly);\n      }\n      mode = ly >= 144 ? 1 : lineCycles < 80 ? 2 : lineCycles < 252 ? 3 : 0;\n      const s = stat, line = (mode === 0 && (s & 8)) || (mode === 1 && (s & 0x10)) || (mode === 2 && (s & 0x20)) || (ly === lyc && (s & 0x40));\n      if (line && !statLine) iff |= 2;\n      statLine = !!line;\n    }\n  }\n  function sync() { const c = cy - lastT; if (c > 0) { lastT = cy; advance(c); } }\n  function computeDl() {\n    if (eiD > 0) { dl = 0; return; }\n    let m = Infinity;\n    if (tac & 4) { const period = 2 << TBIT[tac & 3]; const t = (period - (div % period)) + (255 - tima) * period; if (t < m) m = t; }\n    if (lcdc & 0x80) { const t = lineCycles < 80 ? 80 - lineCycles : lineCycles < 252 ? 252 - lineCycles : 456 - lineCycles; if (t < m) m = t; }\n    if (serialCnt > 0 && serialCnt < m) m = serialCnt;\n    dl = Math.min(lastT + m, runLim);\n  }\n  // Called at an instruction boundary when cy >= dl: bring components up to date, EI delay, wake HALT, dispatch interrupt.\n  function service() {\n    sync();\n    if (eiD > 0 && --eiD === 0) ime = true;\n    const pend = iff & ie & 0x1F;\n    if (halted && pend) halted = false;\n    if (!halted && ime && pend) {\n      ime = false; eiD = 0;\n      let n = 0; while (!(pend & (1 << n))) n++;\n      iff &= ~(1 << n);\n      let sp = (C.sp - 1) & 0xFFFF; wb(sp, C.pc >> 8); sp = (sp - 1) & 0xFFFF; wb(sp, C.pc & 255); C.sp = sp;\n      C.pc = 0x40 + (n << 3); cy += 20; sync();\n    }\n    computeDl();\n  }\n\n  // ---------------- generated code is spliced in here ----------------\n  /*@@GENERATED@@*/\n\n  // ---------------- run loop ----------------\n  function stepRegion() {\n    if (halted) {          // fast-forward in 4-cycle steps to the first step boundary at/after the next event\n      let d = dl - cy; if (!(d < 4096)) d = 4096; cy += d > 4 ? ((d + 3) >> 2) << 2 : 4;\n      service(); return;\n    }\n    const pc = C.pc;\n    if (pc < 0x4000) F0(); else if (pc < 0x8000) { const f = FB[bankIdx]; if (!f) throw untranslated(pc, '(no translated code in this bank)'); f(); } else FR();\n    if (cy >= dl) service();\n  }\n  function runFrame() { const f0 = frames, lim = cy + 140000; runLim = lim; if (dl > lim) dl = lim; while (frames === f0 && cy < lim) stepRegion(); runLim = Infinity; }\n  function runCycles(n) { const end = cy + n; runLim = end; if (dl > end) dl = end; while (cy < end) stepRegion(); runLim = Infinity; }\n  function init() { sync(); computeDl(); }\n  init();\n  return {\n    C, hk, vram, wram, oam, hram, io, eram, rom,\n    runFrame, runCycles, stepRegion,\n    setPad(m) { pad = m; },\n    setDebug(fn) { dbgFn = fn; },\n    get cycles() { return cy; }, get frames() { return frames; }, get serialOut() { return serialOut; },\n    get ime() { return ime; }, get halted() { return halted; },\n    get ly() { return ly; }, get lcdc() { return lcdc; }, get bank() { return bankIdx; },\n    peek: rb, poke: wb,\n  };\n}\n"};if(n==='path')return {join:(...a)=>a.join('/')};if(!__m[n]){const m={exports:{}};__m[n]=m;__d[n](m,m.exports,__req)}return __m[n].exports}
+const __dirname='',process={env:{},memoryUsage:()=>({rss:0})};
+const Buffer={from:d=>({toString:()=>{let s='';for(let i=0;i<d.length;i+=32768)s+=String.fromCharCode.apply(null,d.subarray(i,i+32768));return btoa(s)}})};
+__def("rom",function(module,exports,require){
+const fs = require('fs');
+const CART = { 0x00: ['none'], 0x01: ['mbc1'], 0x02: ['mbc1', 'ram'], 0x03: ['mbc1', 'ram', 'battery'], 0x05: ['mbc2'], 0x06: ['mbc2', 'battery'],
+  0x08: ['none', 'ram'], 0x09: ['none', 'ram', 'battery'], 0x0F: ['mbc3', 'timer', 'battery'], 0x10: ['mbc3', 'timer', 'ram', 'battery'],
+  0x11: ['mbc3'], 0x12: ['mbc3', 'ram'], 0x13: ['mbc3', 'ram', 'battery'], 0x19: ['mbc5'], 0x1A: ['mbc5', 'ram'], 0x1B: ['mbc5', 'ram', 'battery'],
+  0x1C: ['mbc5', 'rumble'], 0x1D: ['mbc5', 'rumble', 'ram'], 0x1E: ['mbc5', 'rumble', 'ram', 'battery'] };
+const RAMKB = [0, 2, 8, 32, 128, 64];
+function loadRom(file) {
+  let buf = fs.readFileSync(file);
+  if (/\.js$/i.test(file)) {           // a previously generated gb2js/JIT output: pull the embedded ROM back out
+    const m = /ROM_B64\s*=\s*(['"])([A-Za-z0-9+\/=\s]+?)\1/.exec(buf.toString('latin1'));
+    if (!m) throw new Error('no ROM_B64 found in ' + file);
+    buf = Buffer.from(m[2].replace(/\s+/g, ''), 'base64');
   }
+  return parseRom(new Uint8Array(buf), file);
+}
+function parseRom(d, name) {
+  if (d.length < 0x150) throw new Error('ROM too small');
+  const type = d[0x147], feat = CART[type];
+  if (!feat) throw new Error('unsupported cartridge type 0x' + type.toString(16));
+  let banks = d[0x148] <= 8 ? 2 << d[0x148] : Math.ceil(d.length / 0x4000);
+  if (d.length > banks * 0x4000) banks = Math.ceil(d.length / 0x4000);
+  const data = new Uint8Array(banks * 0x4000).fill(0xFF); data.set(d);
+  let title = ''; for (let i = 0x134; i < 0x144; i++) { const c = d[i]; if (c < 32 || c > 126) break; title += String.fromCharCode(c); }
+  let hc = 0; for (let i = 0x134; i <= 0x14C; i++) hc = (hc - d[i] - 1) & 255;
+  return { name, data, banks, mapper: feat[0], features: feat, title, type, ramBytes: feat[0] === 'mbc2' ? 512 : (RAMKB[d[0x149]] || 0) * 1024,
+    headerChecksumOk: hc === d[0x14D], romSize: data.length };
+}
+module.exports = { loadRom, parseRom };
 
-  // Recompile a ROM (or run a pre-generated .js) and start it. Generated code runs inside a
-  // function scope, so a second ROM can be loaded without redeclaring globals.
-  async function loadFile(f) {
-    if (!f) return;
-    try {
-      status('Recompiling ' + f.name + '\u2026');
-      await new Promise(r => setTimeout(r, 20));                 // let the status paint
-      window.GBRecomp = null;
-      let code;
-      if (/\.js$/i.test(f.name)) { code = await f.text(); lastName = f.name; }
-      else { code = GB2JS.generate(new Uint8Array(await f.arrayBuffer()), f.name).code; lastName = f.name.replace(/\.[^.]*$/, '') + '.js'; }
-      new Function(code)();
-      lastCode = code;
-      start();
-    } catch (e) { status('Could not load ' + f.name + ': ' + e.message); console.error(e); }
-  }
+});
+__def("discover",function(module,exports,require){
+// gb2js discovery pass.
+//
+// Path-sensitive abstract interpretation of LR35902 code from the entry points.  The abstract state carries:
+//   * registers (known 0..255 | unknown | symbolic table-pointer tag), exact Z/N/H/C when computable
+//   * the MBC bank registers (so the active ROM bank is a *dataflow* fact, not a one-idiom pattern)
+//   * a shadow stack of 16-bit words (so RST/CALL inline-argument trampolines, POP-HL jump tables and PUSH/RET
+//     dispatch are followed by the same mechanism as ordinary returns)
+//   * a map of known WRAM/HRAM bytes (so bank "shadow variables" and ROM->RAM routine copies are tracked)
+// Deterministic stretches (all flags/operands known) run in a fast path so even 32 KB copy loops are evaluated.
+// Nothing here is a heuristic about "the" bank idiom: any instruction sequence that computes the bank is followed.
+const OP = require('./opcodes');
+const AL = require('./alu');
+const { K, LEN, KIND } = OP;
+const hx = OP.hx;
 
-  function setScale(n) {
-    $('gb-screen').style.width = (160 * n) + 'px';
-    $('gb-screen').style.height = (144 * n) + 'px';
-  }
+const DBG = !!process.env.GBDBG;
+const HAVOC_RET = process.env.GB_HAVOC !== '0', MAXSTK = 24, PRECISE = +process.env.GB_PRECISE || 24, CTXDEPTH = +process.env.GB_CTXDEPTH || 4, RUNLIM = 200000, MAXSTEPS = 120e6;
+const isObj = (v) => v !== null && typeof v === 'object';
+const num = (v) => typeof v === 'number';
+function mix(a, v) { let h = Math.imul(((a << 8) | v) ^ 0x5bd1e995, 0x2545F491); h ^= h >>> 15; return h | 0; }
 
-  function start() {
-    api = window.GBRecomp;
-    if (!api) { status('That script does not define GBRecomp - was it generated by gb2js.js?'); return; }
-    const h = api.header;
-    $('gb-title').textContent = h.title || 'Game Boy';
-    $('gb-sub').textContent = h.cartTypeName + ' \u00b7 ' + h.romSizeKB + ' KB ROM' + (h.ramSizeKB ? ' \u00b7 ' + h.ramSizeKB + ' KB RAM' : '');
-    $('gb-loader').hidden = true; $('gb-game').hidden = false; $('gb-controls').hidden = false;
-    status('');
-    ppu = GBPPU.create($('gb-screen'), api, { palette: $('gb-palette').value });
-    if (!keysBound) {                                            // bind once; always talks to the current ROM
-      keysBound = true;
-      GBPPU.bindKeys({ get mem() { return api.mem; }, setKeys: function (m) { api.setKeys(m); } }, window);
+// Runs of >=minRun bytes of 00, FF, or alternating FF 00 are padding, never code.
+function computeFiller(d, minRun = 8) {
+  const n = d.length, m = new Uint8Array(n); let i = 0;
+  while (i < n) {
+    const b = d[i];
+    if (b === 0x00 || b === 0xFF) {
+      let j = i; while (j < n && d[j] === b) j++;
+      if (j - i >= minRun) { m.fill(1, i, j); i = j; continue; }
+      j = i; const o = b ^ 0xFF; while (j < n && d[j] === (((j - i) & 1) ? o : b)) j++;
+      if (j - i >= minRun) { m.fill(1, i, j); i = j; continue; }
     }
-    setScale($('gb-scale').value);
-    GBAPU.resume();                                              // loading a ROM is a user gesture
-    apu = GBAPU.create(api);
-    if (apu.legacy) status('No sound: this .js was generated before sound support. Load the original ROM (.gb) to get audio.');
-    api.reset();
-    running = true; $('gb-pause').textContent = 'Pause'; last = performance.now(); fpsT = last;
-    if (!looping) { looping = true; requestAnimationFrame(loop); }
+    i++;
   }
+  return m;
+}
 
-  function loop(t) {
-    requestAnimationFrame(loop);
-    acc += Math.min(t - last, 100); last = t;                     // cap so a background tab doesn't fast-forward
-    if (running) {
-      try {
-        let n = 0;
-        while (acc >= FRAME_MS && n < 3) { api.runCycles(CYCLES_PER_FRAME); apu.flush(); acc -= FRAME_MS; n++; }
-        if (acc > FRAME_MS) acc = FRAME_MS;
-        fpsN += n;
-      } catch (e) {
-        running = false; $('gb-pause').textContent = 'Resume';
-        status('Emulation stopped: ' + e.message + ' (PC=0x' + api.regs.PC.toString(16).toUpperCase() + ')');
-        console.error(e);
+
+// ---------------- speculative whole-ROM candidates ----------------
+// Finds code that no trace or dataflow reaches: (1) runs of >=3..5 little-endian pointers to plausible code (jump/dispatch
+// tables for JP (HL) / RST / POP HL), (2) inline-argument bank-call trampolines (CALL/RST X; db bank; dw addr).  A target must
+// decode as clean straight-line code (no illegal opcode, no filler/padding, no header) up to a terminator.  Graphics, text and
+// the header are excluded by those checks.  Output is a candidate list; discover() seeds it AFTER real code so real code wins.
+function scanCandidates(rom, opts = {}) {
+  const data = rom.data, size = data.length, banks = rom.banks, filler = opts.filler || computeFiller(data), ILL = OP.ILLEGAL, cover = opts.cover || null;
+  const offOfT = (tb, w) => w < 0x4000 ? w : tb * 0x4000 + (w - 0x4000);
+  const cpuAddr = (off) => off < 0x4000 ? off : 0x4000 + (off & 0x3FFF);
+  const memo = new Int8Array(size);
+  function code(off, limit = 32) {
+              // clean straight-line decode that REACHES a terminator
+    if (off < 0 || off >= size) return false; if (memo[off]) return memo[off] === 1;
+    let o = off, ok = true; const end = o < 0x4000 ? 0x4000 : ((o >> 14) + 1) << 14;
+    for (let n = 0; n < limit; n++) {
+      if (o >= end || filler[o]) { ok = false; break; }
+      const op = data[o]; if (ILL.has(op)) { ok = false; break; }
+      const len = LEN[op], kd = KIND[op]; if (o + len > end) { ok = false; break; }
+      if (kd === K.JP || kd === K.JR || kd === K.RET || kd === K.RETI || kd === K.JPHL) break;
+      o += len; if (n === limit - 1) ok = false;
+    }
+    memo[off] = ok ? 1 : 2; return ok;
+  }
+  const out = [], stats = { tableRuns: 0, tableTargets: 0, trampolines: 0, trampolineSites: 0 };
+  const byKey = new Map(); function add(pc, bank, why, score = 1) { const k = (bank === null ? 0 : bank) * 65536 + pc; const e = byKey.get(k); if (e) { if (score > e.score) e.score = score; return; } const n = { pc, bank, why, score }; byKey.set(k, n); out.push(n); }
+  // 16-bit values loaded by LD rr,imm16 anywhere (table base evidence)
+  const refs = new Set(); for (let p = 0; p + 2 < size; p++) { const op = data[p]; if (op === 0x01 || op === 0x11 || op === 0x21) refs.add(data[p + 1] | (data[p + 2] << 8)); }
+  // (1) pointer tables in ANY bank region.  A table's targets may live in another bank than the table (e.g. object tables in
+  // bank 8 pointing into bank 5), so every candidate target bank is tested; a bank is accepted only if EVERY entry of a
+  // sub-run (>=6, or >=3 when the table base is loaded by LD rr,imm16 somewhere) decodes as clean code in that bank.
+  const MINRUN = 6, MINREF = 3, MINREC = +process.env.GB_MINREC || 8;
+  const STRIDES = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 32];     // plain word tables and arrays of records with one pointer field
+  for (const S of STRIDES) for (let r = 0; r < banks; r++) {
+    const rb = r * 0x4000, re = rb + 0x4000;
+    if (r === 0 && opts.onProgress) opts.onProgress({ phase: 'scan', frac: STRIDES.indexOf(S) / STRIDES.length });
+    const inRange = (o) => { if (o < rb || o + 1 >= re) return false; const w = data[o] | (data[o + 1] << 8); return w >= 0x150 && w < 0x8000; };
+    for (let o = rb; o + 1 < re; o++) {
+      if (!inRange(o) || inRange(o - S)) continue;             // only maximal-run starts
+      let e = o; const ptrs = []; while (inRange(e)) { ptrs.push(e); e += S; }
+      const nextO = o;
+      if (ptrs.length >= MINREF) {
+        const W = ptrs.map((p) => data[p] | (data[p + 1] << 8));
+        const referenced = ptrs.some((p) => refs.has(cpuAddr(p)) || (S > 2 && refs.has(cpuAddr(p - 1))));
+        const need = referenced ? MINREF : (S > 2 ? MINREC : MINRUN);
+        if (ptrs.length >= need) {
+          const accepted = [];                                   // [bank|null, startIdx, endIdx)
+          for (let b = 0; b < banks; b++) {
+            const ok = W.map((w) => { if (w < 0x4000) return code(w); if (b === 0) return false; const t = offOfT(b, w); return t < size && code(t); });
+            for (let i = 0; i < W.length;) {
+              if (!ok[i]) { i++; continue; }
+              let j = i; while (j < W.length && ok[j]) j++;
+              if (j - i >= need && new Set(W.slice(i, j)).size >= 3) accepted.push([b, i, j]);
+              i = j;
+            }
+          }
+          // bank-0-only tables (all targets <0x4000) match every bank: collapse them
+          const byRun = new Map(); for (const [b, i, j] of accepted) { const k = i + ':' + j; if (!byRun.has(k)) byRun.set(k, { i, j, banks: [] }); byRun.get(k).banks.push(b); }
+          for (const g of byRun.values()) {
+            const seg = W.slice(g.i, g.j), allLow = seg.every((w) => w < 0x4000);
+            if (!allLow && g.banks.length > 4) continue;       // ambiguous: too many banks fit
+            stats.tableRuns++;
+            const sc = seg.length * (referenced ? 4 : 1); for (const w of seg) { if (w < 0x4000) { add(w, null, 'table', sc); stats.tableTargets++; } else for (const b of g.banks) { add(w, b, 'table', sc); stats.tableTargets++; } }
+          }
+        }
       }
-    } else acc = 0;
-    ppu.present();
-    if (t - fpsT >= 500) { $('gb-fps').textContent = Math.round(fpsN * 1000 / (t - fpsT)) + ' fps \u00b7 ' + (apu ? apu.debug() : ''); fpsT = t; fpsN = 0; }
+    }
+  }
+  // (2) inline-argument bank-call trampolines: CALL X / RST n followed by db bank, dw addr
+  const sitesBy = new Map();
+  for (let p = 0; p + 5 < size; p++) { const op = data[p]; let t = -1; if (op === 0xCD) t = data[p + 1] | (data[p + 2] << 8); else if ((op & 0xC7) === 0xC7) t = op & 0x38; if (t < 0) continue; const k = op === 0xCD ? t : 'r' + t; if (!sitesBy.has(k)) sitesBy.set(k, []); sitesBy.get(k).push(p); }
+  for (const list of sitesBy.values()) {
+    if (list.length < 6) continue;
+    const good = []; for (const p of list) { const a = p + (data[p] === 0xCD ? 3 : 1); const b = data[a], w = data[a + 1] | (data[a + 2] << 8); if (b < banks && w >= 0x4000 && w < 0x8000 && code(offOfT(b, w))) good.push({ p, a, b, w }); }
+    if (good.length < 6 || good.length < 0.7 * list.length) continue;
+    stats.trampolines++;
+    for (const g of good) {
+      stats.trampolineSites++; add(g.w, g.b, 'bankcall', 1e6);
+      const c = g.a + 3, end = g.p < 0x4000 ? 0x4000 : ((g.p >> 14) + 1) << 14;   // continuation after the 3 inline bytes
+      if (c < end && code(c)) add(cpuAddr(c), c < 0x4000 ? null : c >> 14, 'bankcall-return', 1e6);
+    }
+  }
+  out.sort((a, b) => b.score - a.score);
+  return { entries: out, stats };
+}
+
+function discover(rom, opts = {}) {
+  const data = rom.data, size = data.length, banks = rom.banks, mapper = rom.mapper;
+  const filler = computeFiller(data);
+  const istart = new Uint8Array(size), ilen = new Uint8Array(size), cover = new Uint8Array(size);
+  const conflicts = { total: 0, list: [] };
+  const sites = new Map(), tables = new Map(), regions = new Map(), ramInsns = new Map();
+  const haltSites = new Map(), fillerRefs = new Map(), headerRefs = new Map(), illegal = new Map(), exits = new Set();
+  const gram = new Map(); let gramVer = 0;                    // global RAM image: addr -> value if every known store agreed, else -1
+  const pendingRam = new Map();
+  const stats = { steps: 0, boundaries: 0, seeds: 0, traceSeeds: 0, tracedInsns: 0, truncated: false, runBudgetHits: 0, recursionCollapsed: 0 };
+  const EMPTY = new Map();
+  let nIns = 0, phase = 'analyze', lastTick = 0, tickN = 0;
+  function tick() { const t = Date.now(); if (t - lastTick > 120) { lastTick = t; opts.onProgress({ phase, tick: true, insns: nIns }); } }
+  const entries = [], forced = new Set([0x100]);   // forced: addresses known to be code even inside a padding run (entry NOP, --entry, traced)
+
+  const offOf = (bank, pc) => pc < 0x4000 ? pc : bank * 0x4000 + (pc - 0x4000);
+  function bankOf(s) {
+    if (mapper === 'none') return 1 % banks;
+    if (s.lo === null) return null;
+    switch (mapper) {
+      case 'mbc1': { let l = s.lo & 0x1F; if (!l) l = 1; if (banks > 32) { if (s.hi === null) return null; return (((s.hi & 3) << 5) | l) % banks; } return l % banks; }
+      case 'mbc2': return ((s.lo & 15) || 1) % banks;
+      case 'mbc3': return ((s.lo & 0x7F) || 1) % banks;
+      default: if (banks > 256) { if (s.hi === null) return null; return (((s.hi & 1) << 8) | s.lo) % banks; } return s.lo % banks;
+    }
+  }
+  function setBank(s, bank) {
+    switch (mapper) {
+      case 'mbc1': s.lo = bank & 0x1F; s.hi = (bank >> 5) & 3; break;
+      case 'mbc5': s.lo = bank & 255; s.hi = (bank >> 8) & 1; break;
+      default: s.lo = bank; s.hi = 0;
+    }
   }
 
-  $('gb-pause').onclick = function () {
-    running = !running; this.textContent = running ? 'Pause' : 'Resume';
-    if (running) { status(''); GBAPU.resume(); } else if (apu) apu.suspend();
-  };
-  $('gb-reset').onclick = function () { api.reset(); ppu.clear(); GBAPU.resume(); running = true; $('gb-pause').textContent = 'Pause'; status(''); };
-  function setMute(b) { GBAPU.setMuted(b); $('gb-mute').textContent = 'Sound: ' + (b ? 'off' : 'on'); }
-  let muted = false;
-  $('gb-mute').onclick = function () { muted = !muted; setMute(muted); GBAPU.resume(); this.blur(); };
-  $('gb-vol').oninput = function () { GBAPU.setVolume(this.value / 100); };
-  addEventListener('keydown', e => { if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey) { muted = !muted; setMute(muted); } });
-  ['pointerdown', 'keydown', 'touchstart'].forEach(ev => addEventListener(ev, () => GBAPU.resume()));
-  //          // autoplay-policy fallback
-  $('gb-palette').onchange = function () { ppu.setPalette(this.value); this.blur(); };
-  $('gb-scale').onchange = function () { setScale(this.value); this.blur(); };
+  // ---------------- bookkeeping ----------------
+  function site(kind, bank, pc, reason, extra) {
+    const k = kind + ':' + bank + ':' + pc + ':' + (extra && extra.target !== undefined ? extra.target : '');
+    if (!sites.has(k)) sites.set(k, Object.assign({ kind, bank, pc, reason }, extra || {}));
+  }
+  function conflict(type, off, extra) { conflicts.total++; if (conflicts.list.length < 300) conflicts.list.push(Object.assign({ type, off }, extra || {})); }
+  function mark(off, len) {
+    if (istart[off]) return;
+    if (cover[off] === 2) conflict('insn-starts-inside-another-insn', off);
+    istart[off] = 1; ilen[off] = len; cover[off] = 1; nIns++;
+    for (let k = 1; k < len && off + k < size; k++) { if (cover[off + k] === 1) conflict('operand-overlaps-insn-start', off + k); else cover[off + k] = 2; }
+  }
 
-  $('gb-file').onchange = function () { loadFile(this.files[0]); this.value = ''; };
-  $('gb-save').onclick = function () {
-    if (!lastCode) return;
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([lastCode], { type: 'text/javascript' }));
-    a.download = lastName; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  // ---------------- abstract state ----------------
+  const blank = (pc, lo, hi) => ({ pc, lo, hi, r: [null, null, null, null, null, null, null, null], f: [null, null, null, null], stk: [], sl: false, cells: EMPTY, ch: 0, own: false, src: -1, fn: null });
+  function cl(s) { s.own = false; return { pc: s.pc, lo: s.lo, hi: s.hi, r: s.r.slice(), f: s.f.slice(), stk: s.stk, sl: s.sl, cells: s.cells, ch: s.ch, own: false, src: s.src, fn: s.fn }; }
+  const vk = (v) => v === null ? '?' : num(v) ? String.fromCharCode(v + 1) : '<' + v.k + v.b + ':' + v.o + '>';
+  // Context key: depth + the top 8 words, exact only when they look like return addresses (ROM range) -- pushed DATA must not fork contexts.
+  function stackSig(s) {
+    const st = s.stk; let k = (s.sl ? '!' : '') + st.length + ':';
+    for (let i = Math.max(0, st.length - CTXDEPTH); i < st.length; i++) { const w = st[i]; k += (num(w.hi) && num(w.lo) && ((w.hi << 8) | w.lo) >= 0x150 && ((w.hi << 8) | w.lo) < 0x8000) ? ((w.hi << 8) | w.lo) + ';' : (isObj(w.hi) || isObj(w.lo)) ? vk(w.hi) + vk(w.lo) + ';' : '?;'; }
+    return k;
+  }
+  const ctxKey = (s) => s.pc + ',' + s.lo + ',' + s.hi + '|' + stackSig(s);
+  function fullStackSig(s) { let k = ''; for (const w of s.stk) k += vk(w.hi) + vk(w.lo); return k; }
+  function dataKey(s) {
+    let k = ''; for (let i = 0; i < 8; i++) k += vk(s.r[i]);
+    k += '|'; for (let i = 0; i < 4; i++) k += s.f[i] === null ? '?' : s.f[i];
+    return k + '|' + s.ch + '|' + fullStackSig(s);
+  }
+  const veq = (a, b) => a === b || (isObj(a) && isObj(b) && a.k === b.k && a.b === b.b && a.o === b.o);
+  function joinInto(o, s) {
+    let changed = false; const r = o.r.slice(), f = o.f.slice();
+    for (let i = 0; i < 8; i++) if (r[i] !== null && !veq(r[i], s.r[i])) { r[i] = null; changed = true; }
+    for (let i = 0; i < 4; i++) if (f[i] !== null && f[i] !== s.f[i]) { f[i] = null; changed = true; }
+    let cells = o.cells, ch = o.ch, own = false;
+    if (cells !== s.cells || o.ch !== s.ch) {
+      for (const [a, v] of o.cells) if (s.cells.get(a) !== v) { if (!own) { cells = new Map(o.cells); own = true; } cells.delete(a); ch ^= mix(a, v); changed = true; }
+    }
+    let stk = o.stk;
+    for (let i = 0; i < stk.length; i++) { const a = stk[i], b = s.stk[i]; if (!b || !veq(a.hi, b.hi) || !veq(a.lo, b.lo)) { if (stk === o.stk) stk = stk.slice(); stk[i] = { hi: veq(a.hi, b && b.hi) ? a.hi : null, lo: veq(a.lo, b && b.lo) ? a.lo : null }; if (stk[i].hi !== a.hi || stk[i].lo !== a.lo) changed = true; } }
+    const fn = o.fn === s.fn ? o.fn : null; if (fn !== o.fn) changed = true;
+    if (!changed) return null;
+    return { pc: o.pc, lo: o.lo, hi: o.hi, r, f, stk, sl: o.sl, cells, ch, own, src: o.src, fn };
+  }
+
+  const work = [], seen = new Set(), cnt = new Map(), joined = new Map(), callers = new Map(), retFns = new Set();
+  function retState(rec) { const s = blank(rec.next, rec.lo, rec.hi); s.sl = true; s.fn = rec.fn === undefined ? null : rec.fn; return s; }
+  const ctxSets = new Map(), CTXMAX = +process.env.GB_CTXMAX || 12;
+  function go(s) {
+    stats.boundaries++;
+    let ck = ctxKey(s); const pk = s.pc + ',' + s.lo + ',' + s.hi;
+    let cs = ctxSets.get(pk); if (!cs) ctxSets.set(pk, cs = new Set());
+    if (!cs.has(ck)) { if (cs.size >= CTXMAX) { ck = pk + '|*'; stats.coarsened = (stats.coarsened || 0) + 1; } else cs.add(ck); }
+    const n = ck.endsWith('|*') ? PRECISE : (cnt.get(ck) || 0);
+    if (n < PRECISE) {
+      const k = ck + '#' + dataKey(s);
+      if (seen.has(k)) return;
+      seen.add(k); cnt.set(ck, n + 1); work.push(s);
+    } else {
+      const o = joined.get(ck);
+      if (!o) { joined.set(ck, s); work.push(s); }
+      else { let oo = o; if (o.stk.length !== s.stk.length || o.sl !== s.sl) { if (!(o.stk.length === 0 && o.sl && s.sl)) { oo = cl(o); oo.stk = []; oo.sl = true; joined.set(ck, oo); work.push(oo); } }
+        const m = joinInto(oo, s); if (m) { joined.set(ck, m); work.push(m); } }
+    }
+  }
+
+  // ---------------- abstract memory ----------------
+  function readAt(s, a) {
+    if (a === null) return null;
+    if (a < 0x4000) return data[a];
+    if (a < 0x8000) { const b = bankOf(s); if (b === null) return null; const v = data[b * 0x4000 + a - 0x4000]; return v === undefined ? null : v; }
+    if (a >= 0xE000 && a < 0xFE00) a -= 0x2000;
+    if ((a >= 0xC000 && a < 0xE000) || (a >= 0xFF80 && a < 0xFFFF)) { const v = s.cells.get(a); return v === undefined ? null : v; }
+    return null;
+  }
+  function setCell(s, a, v) {
+    if (a >= 0xE000 && a < 0xFE00) a -= 0x2000;
+    if (!((a >= 0xC000 && a < 0xE000) || (a >= 0xFF80 && a < 0xFFFF))) return;
+    if (!s.own) { s.cells = new Map(s.cells); s.own = true; }
+    const old = s.cells.get(a); if (old !== undefined) s.ch ^= mix(a, old);
+    if (num(v)) {
+      s.cells.set(a, v); s.ch ^= mix(a, v);
+      const g = gram.get(a);
+      if (g === undefined) { gram.set(a, v); gramVer++; } else if (g !== v && g !== -1) { gram.set(a, -1); gramVer++; }
+    } else s.cells.delete(a);
+    if (s.cells.size > 384) {   // bound per-state memory: drop WRAM bytes (the global RAM image `gram` still keeps them), keep HRAM
+      const m = new Map(); let h = 0; for (const [k, v] of s.cells) if (k >= 0xFF80) { m.set(k, v); h ^= mix(k, v); }
+      s.cells = m; s.ch = h; s.own = true;
+    }
+  }
+  function mbcWrite(s, a, v) {
+    const val = num(v) ? v : null;
+    switch (mapper) {
+      case 'mbc1': if (a >= 0x2000 && a < 0x4000) s.lo = val; else if (a >= 0x4000 && a < 0x6000) s.hi = val === null ? null : val & 3; break;
+      case 'mbc2': if (a < 0x4000 && (a & 0x100)) s.lo = val; break;
+      case 'mbc3': if (a >= 0x2000 && a < 0x4000) s.lo = val; break;
+      case 'mbc5': if (a >= 0x2000 && a < 0x3000) s.lo = val; else if (a >= 0x3000 && a < 0x4000) s.hi = val === null ? null : val & 1; break;
+    }
+  }
+  function memWrite(s, a, v) { if (a === null) return; if (a < 0x8000) mbcWrite(s, a, v); else setCell(s, a, num(v) ? v : null); }
+  const pair = (s, p) => { const h = s.r[2 * p], l = s.r[2 * p + 1]; return num(h) && num(l) ? (h << 8) | l : null; };
+  const setPair = (s, p, v) => { s.r[2 * p] = v === null ? null : (v >> 8) & 255; s.r[2 * p + 1] = v === null ? null : v & 255; };
+  function hlTag(s) { const h = s.r[4], l = s.r[5]; return (isObj(h) && h.k === 'TH' && isObj(l) && l.k === 'TL' && h.b === l.b && h.o === l.o) ? h : null; }
+  function readHL(s) { const t = hlTag(s); if (t) return t.o === 0 ? { k: 'WL', b: t.b } : t.o === 1 ? { k: 'WH', b: t.b } : null; return readAt(s, pair(s, 2)); }
+  function incHL(s, d) {
+    const t = hlTag(s);
+    if (t) { const o = t.o + d; if (o < 0 || o > 3) { s.r[4] = s.r[5] = null; } else { s.r[4] = { k: 'TH', b: t.b, o }; s.r[5] = { k: 'TL', b: t.b, o }; } return; }
+    const v = pair(s, 2); if (v === null) s.r[4] = s.r[5] = null; else setPair(s, 2, (v + d) & 0xFFFF);
+  }
+  const tagW = (h, l) => (isObj(h) && isObj(l) && h.k === 'WH' && l.k === 'WL' && h.b === l.b) ? h.b : null;
+  const tagT = (h, l) => (isObj(h) && isObj(l) && h.k === 'TH' && l.k === 'TL' && h.b === l.b) ? h.b : null;
+  function cond(f, cc) { const v = cc < 2 ? f[0] : f[3]; if (v === null) return null; return v === (cc & 1) ? 1 : 0; }
+  const setFP = (f, p) => { f[0] = (p >> 8) & 1; f[1] = (p >> 9) & 1; f[2] = (p >> 10) & 1; f[3] = (p >> 11) & 1; };
+  function packF(f) { for (let i = 0; i < 4; i++) if (f[i] === null) return null; return (f[0] << 7) | (f[1] << 6) | (f[2] << 5) | (f[3] << 4); }
+
+  function aluApply(n, y, v, sameReg) {
+    const a = n.r[7], f = n.f;
+    if (sameReg && (y === 5 || y === 2 || y === 7)) { if (y !== 7) n.r[7] = 0; f[0] = 1; f[1] = y === 5 ? 0 : 1; f[2] = 0; f[3] = 0; return; }
+    if (num(a) && num(v) && ((y !== 1 && y !== 3) || num(f[3]))) { const p = AL.alu8(y, a, v, f[3]); setFP(f, p); if (y !== 7) n.r[7] = p & 255; return; }
+    if (y !== 7) n.r[7] = null;
+    f[0] = null; f[1] = (y === 2 || y === 3 || y === 7) ? 1 : 0; f[2] = y === 4 ? 1 : (y === 5 || y === 6) ? 0 : null; f[3] = (y >= 4 && y <= 6) ? 0 : null;
+  }
+
+  // ---------------- table / region dispatch ----------------
+  function validTarget(t, tb, tableOff, tableEnd) {
+    if (t === 0 || t >= 0x8000 || (t >= 0x100 && t < 0x150)) return false;
+    const off = t < 0x4000 ? t : tb * 0x4000 + (t - 0x4000);
+    if (off >= size || filler[off] || OP.ILLEGAL.has(data[off])) return false;
+    if (off >= tableOff && off < tableEnd) return false;
+    return true;
+  }
+  function tableBank(s, base, pc, kind) {
+    if (base < 0x4000) return 0;
+    if (base < 0x8000) { const b = bankOf(s); if (b !== null) return b; site(kind + '-table-unknown-bank', null, pc, 'jump table at ' + hx(base, 4) + ' in a statically unknown bank', { target: base }); return -1; }
+    site(kind + '-table-in-ram', null, pc, 'jump table in RAM at ' + hx(base, 4), { target: base }); return -1;
+  }
+  function seedFromState(s, pc, tgt) {
+    const h = cl(s); h.pc = tgt; h.src = pc;
+    for (let i = 0; i < 8; i++) if (isObj(h.r[i])) h.r[i] = null;
+    go(h);
+  }
+  function dispatchTable(s, base, pc, bank, kind) {
+    const tb = tableBank(s, base, pc, kind); if (tb < 0) return;
+    const key = tb + ':' + base; let tbl = tables.get(key);
+    if (!tbl) {
+      const o = offOf(tb, base); tbl = { bank: tb, base, off: o, entries: [], sites: [], kind };
+      const end = o + 512;
+      for (let i = 0; i < 128; i++) {
+        const po = o + 2 * i; if (po + 1 >= size) break;
+        if (cover[po] === 1 && i > 0) break;                               // table runs into known code
+        const t = data[po] | (data[po + 1] << 8);
+        if (!validTarget(t, tb, o, end)) break;
+        tbl.entries.push(t);
+      }
+      tables.set(key, tbl);
+    }
+    tbl.sites.push({ bank, pc });
+    if (!tbl.entries.length) { site(kind + '-table-empty', bank, pc, 'table at ' + hx(base, 4) + ' has no plausible entries', { target: base }); return; }
+    for (const t of tbl.entries) seedFromState(s, pc, t);
+  }
+  function dispatchRegion(s, base, pc, bank) {
+    const tb = tableBank(s, base, pc, 'jp-region'); if (tb < 0) return;
+    const key = tb + ':' + base; let rg = regions.get(key);
+    if (!rg) {
+      const o = offOf(tb, base), first = data[o]; const stride = first === 0xC3 ? 3 : first === 0x18 ? 2 : 0; rg = { bank: tb, base, stride, entries: [] };
+      if (!stride) rg.entries.push(base); else for (let i = 0; i < 128; i++) { const po = o + i * stride; if (po + stride > size || data[po] !== first || filler[po]) break; rg.entries.push((base + i * stride) & 0xFFFF); }
+      regions.set(key, rg);
+    }
+    if (!rg.stride) site('jp-region-unknown-layout', bank, pc, 'computed jump into ' + hx(base, 4) + ' (layout not JP/JR table)', { target: base });
+    for (const t of rg.entries) seedFromState(s, pc, t);
+  }
+
+  // ---------------- the instruction semantics ----------------
+  let boundary = false; const succ = [];
+  function deferRam(n, a) { pendingRam.set(ctxKey(n) + '#' + dataKey(n), cl(n)); return 0; }
+
+  function execInsn(n) {
+    boundary = false; succ.length = 0;
+    const pc = n.pc; let op, b1 = 0, b2 = 0, len, bank = 0;
+    if (pc < 0x8000) {
+      let off;
+      if (pc < 0x4000) { off = pc; bank = 0; }
+      else { const b = bankOf(n); if (b === null) { site('unknown-bank', null, n.src, 'transfer to ' + hx(pc, 4) + ' with statically unknown ROM bank', { target: pc }); return 0; } bank = b; off = offOf(b, pc); }
+      if (pc >= 0x104 && pc < 0x150) { headerRefs.set(pc, { bank, pc, from: n.src }); return 0; }
+      if (off >= size) { site('rom-oob', bank, pc, 'executes past end of ROM'); return 0; }
+      if (filler[off] && !forced.has(off)) { fillerRefs.set(off, { bank, pc, from: n.src }); return 0; }
+      op = data[off]; len = LEN[op];
+      if (KIND[op] === K.ILL) { illegal.set(off, { bank, pc, op, from: n.src }); return 0; }
+      if (pc >= 0x4000 && pc + len > 0x8000) { site('bank-end-straddle', bank, pc, 'instruction straddles end of bank'); return 0; }
+      b1 = data[off + 1] | 0; b2 = data[off + 2] | 0;
+      mark(off, len);
+    } else {
+      let a = pc; if (a >= 0xE000 && a < 0xFE00) a -= 0x2000;
+      if (!((a >= 0xC000 && a < 0xE000) || (a >= 0xFF80 && a < 0xFFFF))) { site('exec-non-ram', null, pc, 'control reaches non-ROM, non-WRAM/HRAM address ' + hx(pc, 4), { from: n.src }); return 0; }
+      const rd = (x) => { x &= 0xFFFF; if (x >= 0xE000 && x < 0xFE00) x -= 0x2000; let v = n.cells.get(x); if (v === undefined) { const g = gram.get(x); v = (g === undefined || g === -1) ? null : g; } return v; };
+      op = rd(a); if (op === null) return deferRam(n, a);
+      len = LEN[op]; if (KIND[op] === K.ILL) { site('ram-illegal', null, pc, 'illegal opcode in RAM code'); return 0; }
+      if (len > 1) { b1 = rd(a + 1); if (b1 === null) return deferRam(n, a); }
+      if (len > 2) { b2 = rd(a + 2); if (b2 === null) return deferRam(n, a); }
+      const rk = a * 16777216 + op * 65536 + b1 * 256 + b2;
+      if (!ramInsns.has(rk)) ramInsns.set(rk, { addr: a, bytes: [op, b1, b2].slice(0, len), src: 'static' });
+    }
+    const x = op >> 6, y = (op >> 3) & 7, z = op & 7, p = y >> 1, q = y & 1;
+    const next = (pc + len) & 0xFFFF, r = n.r, f = n.f;
+    n.pc = next;
+    const k = KIND[op];
+    const offKey = bank + ':' + pc;
+    function branch(cv, tgt) {
+      if (cv === 1) { n.pc = tgt; n.src = pc; return 1; }
+      if (cv === 0) return 1;
+      const a = cl(n), b = cl(n); b.pc = tgt; b.src = pc; succ.push(a, b); return 2;
+    }
+    function call(tgt) {
+      let rep = 0; for (const w of n.stk) if (w.hi === (next >> 8) && w.lo === (next & 255)) rep++;
+      if (rep >= 2) { stats.recursionCollapsed++; n.pc = tgt; n.src = pc; boundary = true; return; }    // runaway recursion: stop growing the shadow stack
+      const callerFn = n.fn, tb = tgt >= 0x4000 && tgt < 0x8000 ? bankOf(n) : 0, tkey = tb === null ? null : tgt + ',' + tb;
+      n.stk = n.stk.slice(); n.stk.push({ hi: next >> 8, lo: next & 255, fn: callerFn });
+      if (n.stk.length > MAXSTK) { n.stk.shift(); n.sl = true; }
+      n.pc = tgt; n.src = pc; boundary = true; n.fn = tkey;
+      if (tkey !== null) { let cs = callers.get(tkey); if (!cs) callers.set(tkey, cs = new Map()); const ck2 = next + ',' + n.lo + ',' + n.hi + ',' + callerFn; if (!cs.has(ck2)) { const rec = { next, lo: n.lo, hi: n.hi, fn: callerFn }; cs.set(ck2, rec); if (retFns.has(tkey)) go(retState(rec)); } }
+    }
+    function ret() {
+      if (n.stk.length === 0 && n.sl && n.fn !== null && n.fn !== undefined) { stats.fnRets = (stats.fnRets || 0) + 1; if (!retFns.has(n.fn)) { retFns.add(n.fn); const cs = callers.get(n.fn); if (cs) for (const rec of cs.values()) go(retState(rec)); } return 0; }
+      if (n.stk.length === 0) { if (n.sl) site('ret-stack-lost', bank, pc, 'RET with unknown stack (depth cap exceeded or SP rewritten)'); else exits.add(offKey); return 0; }
+      const w = n.stk[n.stk.length - 1]; n.stk = n.stk.slice(0, -1);
+      if (num(w.hi) && num(w.lo)) { n.pc = (w.hi << 8) | w.lo; n.src = pc; n.fn = w.fn === undefined ? null : w.fn; if (HAVOC_RET) n.f = [null, null, null, null]; boundary = true; return 1; }
+      const tb = tagW(w.hi, w.lo);
+      if (tb !== null) { dispatchTable(n, tb, pc, bank, 'ret'); return 0; }
+      site('ret-dispatch', bank, pc, 'RET to a non-constant address (computed push/ret dispatch)'); return 0;
+    }
+    function rdReg(i) { return i === 6 ? readHL(n) : r[i]; }
+    function pop() { if (!n.stk.length) return { hi: null, lo: null }; const w = n.stk[n.stk.length - 1]; n.stk = n.stk.slice(0, -1); return w; }
+    function push(w) { n.stk = n.stk.slice(); n.stk.push(w); if (n.stk.length > MAXSTK) { n.stk.shift(); n.sl = true; } }
+
+    // ---- control flow ----
+    switch (k) {
+      case K.JR: return branch(1, (next + (b1 << 24 >> 24)) & 0xFFFF);
+      case K.JRC: return branch(cond(f, y - 4), (next + (b1 << 24 >> 24)) & 0xFFFF);
+      case K.JP: return branch(1, b1 | (b2 << 8));
+      case K.JPC: return branch(cond(f, y), b1 | (b2 << 8));
+      case K.CALL: call(b1 | (b2 << 8)); return 1;
+      case K.CALLC: {
+        const cv = cond(f, y); if (cv === 0) return 1;
+        if (cv === 1) { call(b1 | (b2 << 8)); return 1; }
+        const a = cl(n); call(b1 | (b2 << 8)); succ.push(a, n); return 2;
+      }
+      case K.RST: call(y << 3); return 1;
+      case K.RET: case K.RETI: { const c = ret(); return c; }
+      case K.RETC: {
+        const cv = cond(f, y); if (cv === 0) return 1; if (cv === 1) return ret();
+        const a = cl(n); const c = ret(); succ.push(a); if (c === 1) succ.push(n); return 2;
+      }
+      case K.JPHL: {
+        const h = r[4], l = r[5];
+        if (num(h) && num(l)) { n.pc = (h << 8) | l; n.src = pc; boundary = true; return 1; }
+        const tw = tagW(h, l); if (tw !== null) { dispatchTable(n, tw, pc, bank, 'jp-hl'); return 0; }
+        const tt = tagT(h, l); if (tt !== null) { dispatchRegion(n, tt, pc, bank); return 0; }
+        site('jp-hl', bank, pc, 'JP (HL) with statically unknown HL'); return 0;
+      }
+      case K.HALT: haltSites.set(offKey, { bank, pc }); return 1;
+      case K.STOP: return 1;
+    }
+
+    // ---- data flow ----
+    if (x === 1) {   // LD r,r'
+      const v = rdReg(z);
+      if (y === 6) memWrite(n, pair(n, 2), r[z]); else r[y] = v;
+      return 1;
+    }
+    if (x === 2) { const v = rdReg(z); aluApply(n, y, v, z === 7); return 1; }
+    if (x === 0) {
+      switch (z) {
+        case 1:
+          if (!q) { if (p === 3) { n.stk = []; n.sl = false; } else { r[2 * p] = b2; r[2 * p + 1] = b1; } return 1; }
+          {
+            const hl = pair(n, 2), rh = p === 3 ? null : pair(n, p);
+            if (hl !== null && rh !== null) { const t = AL.add16(hl, rh); setPair(n, 2, t[0]); f[1] = 0; f[2] = t[1]; f[3] = t[2]; return 1; }
+            let base = null;
+            if (p !== 2 && p !== 3) { if (hl !== null && rh === null) base = hl; else if (rh !== null && hl === null) base = rh; }
+            if (base !== null && base >= 0x150 && base < 0x8000) { r[4] = { k: 'TH', b: base, o: 0 }; r[5] = { k: 'TL', b: base, o: 0 }; } else { r[4] = null; r[5] = null; }
+            f[1] = 0; f[2] = null; f[3] = null; return 1;
+          }
+        case 0: // LD (a16),SP only (jumps handled above)
+          if (y === 1) { const a = b1 | (b2 << 8); memWrite(n, a, null); memWrite(n, (a + 1) & 0xFFFF, null); }
+          return 1;
+        case 2: {
+          let a;
+          if (p === 0) a = pair(n, 0); else if (p === 1) a = pair(n, 1); else a = pair(n, 2);
+          if (!q) memWrite(n, a, r[7]);
+          else r[7] = p >= 2 ? readHL(n) : readAt(n, a);
+          if (p === 2) incHL(n, 1); else if (p === 3) incHL(n, -1);
+          return 1;
+        }
+        case 3:
+          if (p === 3) { n.stk = []; n.sl = true; return 1; }
+          if (p === 2 && hlTag(n)) { incHL(n, q ? -1 : 1); return 1; }
+          { const v = pair(n, p); setPair(n, p, v === null ? null : (v + (q ? -1 : 1)) & 0xFFFF); return 1; }
+        case 4: case 5: {
+          if (y === 6) { memWrite(n, pair(n, 2), null); f[0] = null; f[1] = z === 5 ? 1 : 0; f[2] = null; return 1; }
+          const v = r[y];
+          if (num(v)) { const t = z === 4 ? AL.inc8(v) : AL.dec8(v); r[y] = t & 255; f[0] = (t >> 8) & 1; f[1] = z === 5 ? 1 : 0; f[2] = (t >> 10) & 1; }
+          else { r[y] = null; f[0] = null; f[1] = z === 5 ? 1 : 0; f[2] = null; }
+          return 1;
+        }
+        case 6: if (y === 6) memWrite(n, pair(n, 2), b1); else r[y] = b1; return 1;
+        default: {
+          const a = r[7];
+          switch (y) {
+            case 0: case 1: if (num(a)) { const c = y === 0 ? a >> 7 : a & 1; r[7] = y === 0 ? ((a << 1) | c) & 255 : (a >> 1) | (c << 7); f[3] = c; } else { r[7] = null; f[3] = null; } f[0] = 0; f[1] = 0; f[2] = 0; return 1;
+            case 2: case 3: {
+              if (num(a)) { const c = y === 2 ? a >> 7 : a & 1; if (num(f[3])) r[7] = y === 2 ? ((a << 1) | f[3]) & 255 : (a >> 1) | (f[3] << 7); else r[7] = null; f[3] = c; } else { r[7] = null; f[3] = null; }
+              f[0] = 0; f[1] = 0; f[2] = 0; return 1;
+            }
+            case 4:
+              if (num(a) && f[1] !== null && f[2] !== null && f[3] !== null) { const t = AL.daa(a, f[1], f[2], f[3]); r[7] = t & 255; f[0] = (t >> 8) & 1; f[2] = 0; f[3] = (t >> 11) & 1; }
+              else { r[7] = null; f[0] = null; f[2] = 0; f[3] = null; }
+              return 1;
+            case 5: r[7] = num(a) ? a ^ 255 : null; f[1] = 1; f[2] = 1; return 1;
+            case 6: f[1] = 0; f[2] = 0; f[3] = 1; return 1;
+            default: f[1] = 0; f[2] = 0; f[3] = f[3] === null ? null : 1 - f[3]; return 1;
+          }
+        }
+      }
+    }
+    // x === 3
+    switch (z) {
+      case 0:
+        if (y === 4) { memWrite(n, 0xFF00 | b1, r[7]); return 1; }
+        if (y === 5) {
+          const e = b1 << 24 >> 24;
+          if (!(e & 1)) { if (e >= 0) { n.stk = n.stk.slice(0, Math.max(0, n.stk.length - e / 2)); } else { for (let i = 0; i < -e / 2; i++) push({ hi: null, lo: null }); } } else { n.stk = []; n.sl = true; }
+          f[0] = 0; f[1] = 0; f[2] = null; f[3] = null; return 1;
+        }
+        if (y === 6) { r[7] = readAt(n, 0xFF00 | b1); return 1; }
+        r[4] = null; r[5] = null; f[0] = 0; f[1] = 0; f[2] = null; f[3] = null; return 1;   // LD HL,SP+e
+      case 1:
+        if (!q) {
+          const w = pop();
+          if (p === 3) { r[7] = w.hi; if (num(w.lo)) { f[0] = (w.lo >> 7) & 1; f[1] = (w.lo >> 6) & 1; f[2] = (w.lo >> 5) & 1; f[3] = (w.lo >> 4) & 1; } else { f[0] = f[1] = f[2] = f[3] = null; } }
+          else { r[2 * p] = w.hi; r[2 * p + 1] = w.lo; }
+          return 1;
+        }
+        n.stk = []; n.sl = false; return 1;       // LD SP,HL
+      case 2:
+        if (y === 4) { const c = r[1]; if (num(c)) memWrite(n, 0xFF00 | c, r[7]); return 1; }
+        if (y === 5) { memWrite(n, b1 | (b2 << 8), r[7]); return 1; }
+        if (y === 6) { r[7] = num(r[1]) ? readAt(n, 0xFF00 | r[1]) : null; return 1; }
+        r[7] = readAt(n, b1 | (b2 << 8)); return 1;
+      case 3: {
+        if (y === 1) {   // CB
+          const cx = b1 >> 6, cy = (b1 >> 3) & 7, cz = b1 & 7;
+          if (cz === 6) { if (cx === 1) { f[0] = null; f[1] = 0; f[2] = 1; } else { memWrite(n, pair(n, 2), null); if (cx === 0) { f[0] = null; f[1] = 0; f[2] = 0; f[3] = null; } } return 1; }
+          const v = r[cz];
+          if (cx === 0) {
+            const needC = cy === 2 || cy === 3;
+            if (num(v) && (!needC || num(f[3]))) { const t = AL.cbop(cy, v, f[3]); r[cz] = t & 255; f[0] = (t >> 8) & 1; f[3] = (t >> 11) & 1; }
+            else { r[cz] = null; f[0] = null; f[3] = (cy === 2 || cy === 4) && num(v) ? v >> 7 : (cy === 3 || cy === 5 || cy === 7) && num(v) ? v & 1 : cy === 6 ? 0 : null; }
+            f[1] = 0; f[2] = 0; return 1;
+          }
+          if (cx === 1) { f[0] = num(v) ? ((v >> cy) & 1 ? 0 : 1) : null; f[1] = 0; f[2] = 1; return 1; }
+          r[cz] = num(v) ? (cx === 2 ? v & ~(1 << cy) : v | (1 << cy)) : null; return 1;
+        }
+        return 1;     // DI / EI (JP handled above)
+      }
+      case 5: { // PUSH
+        const w = p === 3 ? { hi: r[7], lo: packF(f) } : { hi: r[2 * p], lo: r[2 * p + 1] };
+        push(w); return 1;
+      }
+      case 6: aluApply(n, y, b1, false); return 1;
+    }
+    return 1;
+  }
+
+  function runFrom(s0) {
+    let n = cl(s0);
+    for (let i = 0; i < RUNLIM; i++) {
+      if (++stats.steps > MAXSTEPS) { stats.truncated = true; return; }
+      if (DBG && stats.steps % 1000000 === 0) console.error('steps', stats.steps, 'work', work.length, 'seen', seen.size, 'ctx', cnt.size, 'joined', joined.size, 'rssMB', Math.round(process.memoryUsage().rss / 1e6), 'pc', n.pc.toString(16), 'stk', n.stk.length, n.stk.length > 10 ? n.stk.map((w) => (num(w.hi) && num(w.lo)) ? ((w.hi << 8) | w.lo).toString(16) : '??').join(' ') : '');
+      const c = execInsn(n);
+      if (c === 0) return;
+      if (c === 2) { for (const t of succ.slice()) go(t); return; }
+      if (boundary) { go(n); return; }
+    }
+    stats.runBudgetHits++; go(n);
+  }
+  function drain() { while (work.length) { if (opts.onProgress && (++tickN & 63) === 0) tick(); if (seen.size > 3.2e6) { stats.truncated = true; stats.truncatedReason = 'state cap'; } if (stats.truncated) { work.length = 0; return; } runFrom(work.pop()); } }
+
+  // ---------------- seeding ----------------
+  function seed(pc, bank, why) {
+    const s = blank(pc, null, 0);
+    if (bank !== null && bank !== undefined) setBank(s, bank); else if (pc < 0x4000 && why === 'entry') { s.lo = 1; }
+    entries.push({ pc, bank: bank === undefined ? null : bank, why }); stats.seeds++; go(s);
+  }
+  { const s0 = blank(0x100, 1, 0); entries.push({ pc: 0x100, bank: 1, why: 'entry' }); stats.seeds++; go(s0); }
+  for (const v of [0x00, 0x08, 0x10, 0x18, 0x20, 0x28, 0x30, 0x38, 0x40, 0x48, 0x50, 0x58, 0x60]) if (!filler[v]) seed(v, null, v < 0x40 ? 'rst-vector' : 'int-vector');
+  for (const e of (opts.entries || [])) { forced.add(e.pc < 0x4000 ? e.pc : (e.bank || 0) * 0x4000 + e.pc - 0x4000); seed(e.pc, e.bank, 'manual'); }
+
+  // ---------------- trace merge ----------------
+  const traced = new Set();
+  if (opts.trace) {
+    const tr = opts.trace;
+    for (const key of tr.rom) {
+      const bank = key >> 16, pc = key & 0xFFFF; const off = offOf(bank, pc);   // bank = active switchable bank
+      if (off >= size || (pc >= 0x104 && pc < 0x150)) continue;
+      const op = data[off], len = LEN[op]; mark(off, len); traced.add(off); forced.add(off); stats.tracedInsns++;
+      const kd = KIND[op], b1 = data[off + 1] | 0, b2 = data[off + 2] | 0, next = (pc + len) & 0xFFFF; const tg = [];
+      if (kd === K.JR || kd === K.JRC) tg.push((next + (b1 << 24 >> 24)) & 0xFFFF);
+      if (kd === K.JP || kd === K.JPC || kd === K.CALL || kd === K.CALLC) tg.push(b1 | (b2 << 8));
+      if (kd === K.RST) tg.push((op & 0x38));
+      if (kd === K.SEQ || kd === K.JRC || kd === K.JPC || kd === K.CALLC || kd === K.RETC) tg.push(next);
+      for (const t of tg) { if (t >= 0x8000) continue; const s = blank(t, null, 0); setBank(s, bank); stats.traceSeeds++; go(s); }
+    }
+    for (const v of tr.ram.values()) {
+      const rk = v.addr * 16777216 + v.bytes[0] * 65536 + (v.bytes[1] | 0) * 256 + (v.bytes[2] | 0);
+      const ex = ramInsns.get(rk); if (ex) ex.src = 'both'; else ramInsns.set(rk, { addr: v.addr, bytes: v.bytes.slice(), src: 'trace' });
+    }
+  }
+
+  // ---------------- fixpoint (incl. RAM-routine retry using the global RAM image) ----------------
+  function fix() {
+    let lastVer = -1;
+    for (;;) {
+      drain();
+      if (stats.truncated || !pendingRam.size || gramVer === lastVer) break;
+      lastVer = gramVer; for (const s of pendingRam.values()) work.push(s); pendingRam.clear();
+    }
+  }
+  fix();
+  if (opts.speculative && !stats.truncated) {          // whole-ROM mode: seed table/trampoline candidates after real code has claimed its bytes
+    phase = 'seed'; const sc = scanCandidates(rom, { filler, cover, onProgress: opts.onProgress }); let ci = 0; stats.specScan = sc.stats; stats.specCandidates = sc.entries.length; stats.specSeeded = 0;
+    const maxSeeds = opts.specMax || +process.env.GB_SPECMAX || 40000;
+    for (const c of sc.entries) { ci++; if (stats.specSeeded >= maxSeeds) break; const off = offOf(c.bank === null ? 0 : c.bank, c.pc); if (off >= size || istart[off] || cover[off] === 2) continue; seed(c.pc, c.bank, 'speculative-' + c.why); stats.specSeeded++; if (opts.onProgress && stats.specSeeded % 1000 === 0) { fix(); opts.onProgress({ phase: 'seed', frac: Math.min(1, ci / sc.entries.length), insns: nIns }); } }
+    fix();
+  }
+  for (const s of pendingRam.values()) { let a = s.pc; site('ram-code-unknown', null, s.pc, 'control reaches RAM address ' + hx(a, 4) + ' whose contents are not statically known', { from: s.src }); }
+
+  // tables overlapping code
+  for (const t of tables.values()) for (let i = 0; i < t.entries.length * 2; i++) if (cover[t.off + i]) { conflict('jump-table-overlaps-code', t.off + i, { table: hx(t.base, 4), bank: t.bank }); break; }
+
+  return { istart, ilen, cover, filler, sites: [...sites.values()], tables: [...tables.values()], regions: [...regions.values()], ramInsns: [...ramInsns.values()],
+    haltSites: [...haltSites.values()], fillerRefs: [...fillerRefs.values()], headerRefs: [...headerRefs.values()], illegal: [...illegal.values()], exits: [...exits],
+    conflicts, stats, entries, traced, gramSize: gram.size };
+}
+module.exports = { discover, computeFiller, scanCandidates };
+
+});
+__def("codegen",function(module,exports,require){
+// gb2js code generator.  Input: ROM + discovery result.  Output: one self-contained JS module (ROM embedded as base64).
+// Each ROM bank (bank 0 = fixed region) becomes ONE function: `L: for(;;) switch (IDX[pc]) { case n: <insn> ... }` with
+// dense case ids (=> V8 jump table) in address order so straight-line code simply falls through.  Registers live in
+// locals inside a region function; they are spilled to C only when control leaves the region (bank change, event, ...).
+// RAM-resident code (Blargg-style) uses variant-set guards: every byte sequence seen at an address is pre-translated, the
+// live bytes are compared against the variant set, and unseen content throws (no decoder, no fallback).
+const fs = require('fs'), path = require('path');
+const OP = require('./opcodes'); const { K, LEN, CYC, CYCT, KIND, cbCycles } = OP;
+
+const R = ['b', 'c', 'd', 'e', 'h', 'l', null, 'a'];
+const HL = '(h<<8|l)';
+const hx = (v, w = 4) => '0x' + (v >>> 0).toString(16).toUpperCase().padStart(w, '0');
+const CC = ['!fz', 'fz', '!fc', 'fc'];
+const RR_HI = ['b', 'd', 'h'], RR_LO = ['c', 'e', 'l'];
+
+// ctx: { lo, hi, banked, fall, dbg }  -- region bounds, whether bank-change checks are needed, whether `next` is the physically
+// following case (so we may fall through), whether to emit debug hooks.
+function genInsn(B, pc, ctx, over) {
+  const op = B[0], b1 = B[1] | 0, b2 = B[2] | 0, len = LEN[op];
+  const next = over && over.next !== undefined ? over.next : (pc + len) & 0xFFFF;
+  const fall = ctx.fall && !over;
+  const x = op >> 6, y = (op >> 3) & 7, z = op & 7, p = y >> 1, q = y & 1;
+  const inReg = (t) => t >= ctx.lo && t <= ctx.hi;
+  const N = (n) => `cy+=${n};`;
+  const GO = (t, n) => `cy+=${n};pc=${hx(t)};` + (inReg(t) ? 'if(cy>=dl)break L;continue L;' : 'break L;');
+  const GODYN = (v, n) => `cy+=${n};pc=${v};if(cy>=dl||pc<${hx(ctx.lo)}||pc>${hx(ctx.hi)})break L;continue L;`;
+  let st = false;     // may store to the ROM/MBC window (banked code must re-dispatch after a bank switch)
+  const SEQ = (n) => {
+    const stc = st && ctx.banked;
+    if (fall) return `cy+=${n};if(${stc ? 'bkChg||' : ''}cy>=dl){${stc ? 'bkChg=false;' : ''}pc=${hx(next)};break L;}`;
+    return `cy+=${n};pc=${hx(next)};` + (stc ? 'if(bkChg){bkChg=false;break L;}' : '') + (inReg(next) ? 'if(cy>=dl)break L;continue L;' : 'break L;');
   };
-  $('gb-load').onclick = function () { $('gb-file').click(); };
-  addEventListener('dragover', e => e.preventDefault());
-  addEventListener('drop', e => { e.preventDefault(); loadFile(e.dataTransfer.files[0]); });
-  status('Choose or drop a .gb file to begin.');
-})();
+  const rd = (zz) => zz === 6 ? `rb(${HL})` : R[zz];
+  const flagsAlu = (yy, X) => {
+    switch (yy) {
+      case 0: return `t=${X};r=a+t;fh=+(((a&15)+(t&15))>15);fc=+(r>255);a=r&255;fz=+(a===0);fn=0;`;
+      case 1: return `t=${X};r=a+t+fc;fh=+(((a&15)+(t&15)+fc)>15);fc=+(r>255);a=r&255;fz=+(a===0);fn=0;`;
+      case 2: return `t=${X};r=a-t;fh=+((a&15)<(t&15));fc=+(r<0);a=r&255;fz=+(a===0);fn=1;`;
+      case 3: return `t=${X};r=a-t-fc;fh=+(((a&15)-(t&15)-fc)<0);fc=+(r<0);a=r&255;fz=+(a===0);fn=1;`;
+      case 4: return `a&=${X};fz=+(a===0);fn=0;fh=1;fc=0;`;
+      case 5: return `a^=${X};fz=+(a===0);fn=0;fh=0;fc=0;`;
+      case 6: return `a|=${X};fz=+(a===0);fn=0;fh=0;fc=0;`;
+      default: return `t=${X};r=a-t;fz=+((r&255)===0);fn=1;fh=+((a&15)<(t&15));fc=+(r<0);`;
+    }
+  };
+  const push = (hiE, loE) => `sp=(sp-1)&0xFFFF;wb(sp,${hiE});sp=(sp-1)&0xFFFF;wb(sp,${loE});`;
+  const pop = (dst) => `${dst}=rb(sp);sp=(sp+1)&0xFFFF;${dst}|=rb(sp)<<8;sp=(sp+1)&0xFFFF;`;
+  const e8 = b1 << 24 >> 24;
+  let s = '';
+
+  if (op === 0x76) throw new Error('HALT handled by caller');
+  if (x === 0) {
+    switch (z) {
+      case 0:
+        if (y === 0) return SEQ(4);
+        if (y === 1) { st = true; const a16 = b1 | (b2 << 8); return `wb(${hx(a16)},sp&255);wb(${hx((a16 + 1) & 0xFFFF)},sp>>8);` + SEQ(20); }
+        if (y === 2) return SEQ(4);
+        if (y === 3) return GO((next + e8) & 0xFFFF, 12);
+        return `if(${CC[y - 4]}){${GO((next + e8) & 0xFFFF, 12)}}` + SEQ(8);
+      case 1:
+        if (!q) { if (p === 3) return `sp=${hx(b1 | (b2 << 8))};` + SEQ(12); return `${RR_HI[p]}=${b2};${RR_LO[p]}=${b1};` + SEQ(12); }
+        { const U = p === 3 ? 'sp' : `(${RR_HI[p]}<<8|${RR_LO[p]})`;
+          return `t=${HL};u=${U};r=t+u;fh=+(((t&0xFFF)+(u&0xFFF))>0xFFF);fc=+(r>0xFFFF);fn=0;h=(r>>8)&255;l=r&255;` + SEQ(8); }
+      case 2: {
+        const addr = p === 0 ? '(b<<8|c)' : p === 1 ? '(d<<8|e)' : HL;
+        if (!q) { st = true; s = `wb(${addr},a);`; } else s = `a=rb(${addr});`;
+        if (p === 2) s += 'r=(' + HL + '+1)&0xFFFF;h=r>>8;l=r&255;'; else if (p === 3) s += 'r=(' + HL + '-1)&0xFFFF;h=r>>8;l=r&255;';
+        return s + SEQ(8);
+      }
+      case 3: {
+        const sgn = q ? '-' : '+';
+        if (p === 3) return `sp=(sp${sgn}1)&0xFFFF;` + SEQ(8);
+        return `r=((${RR_HI[p]}<<8|${RR_LO[p]})${sgn}1)&0xFFFF;${RR_HI[p]}=r>>8;${RR_LO[p]}=r&255;` + SEQ(8);
+      }
+      case 4: case 5: {
+        const inc = z === 4;
+        const f = inc ? 'fn=0;fh=+((r&15)===0);' : 'fn=1;fh=+((r&15)===15);';
+        const ex = inc ? '(t+1)&255' : '(t-1)&255';
+        if (y === 6) { st = true; return `u=${HL};t=rb(u);r=${ex};wb(u,r);fz=+(r===0);${f}` + SEQ(12); }
+        return `t=${R[y]};r=${ex};${R[y]}=r;fz=+(r===0);${f}` + SEQ(4);
+      }
+      case 6:
+        if (y === 6) { st = true; return `wb(${HL},${b1});` + SEQ(12); }
+        return `${R[y]}=${b1};` + SEQ(8);
+      default:
+        switch (y) {
+          case 0: return 'fc=a>>7;a=((a<<1)|fc)&255;fz=0;fn=0;fh=0;' + SEQ(4);
+          case 1: return 'fc=a&1;a=(a>>1)|(fc<<7);fz=0;fn=0;fh=0;' + SEQ(4);
+          case 2: return 'u=fc;fc=a>>7;a=((a<<1)|u)&255;fz=0;fn=0;fh=0;' + SEQ(4);
+          case 3: return 'u=fc;fc=a&1;a=(a>>1)|(u<<7);fz=0;fn=0;fh=0;' + SEQ(4);
+          case 4: return 'r=a;t=fc;if(!fn){if(fc||r>0x99){r+=0x60;t=1;}if(fh||(r&15)>9)r+=6;}else{if(fc)r-=0x60;if(fh)r-=6;}a=r&255;fz=+(a===0);fh=0;fc=t;' + SEQ(4);
+          case 5: return 'a^=255;fn=1;fh=1;' + SEQ(4);
+          case 6: return 'fn=0;fh=0;fc=1;' + SEQ(4);
+          default: return 'fn=0;fh=0;fc^=1;' + SEQ(4);
+        }
+    }
+  }
+  if (x === 1) {
+    if (y === 6) { st = true; return `wb(${HL},${R[z]});` + SEQ(8); }
+    if (z === 6) return `${R[y]}=rb(${HL});` + SEQ(8);
+    return (y === z ? '' : `${R[y]}=${R[z]};`) + SEQ(4);
+  }
+  if (x === 2) return flagsAlu(y, rd(z)) + SEQ(z === 6 ? 8 : 4);
+  switch (z) {
+    case 0:
+      if (y < 4) return `if(${CC[y]}){${pop('t')}${GODYN('t', 20)}}` + SEQ(8);
+      if (y === 4) return `wb(${hx(0xFF00 | b1)},a);` + SEQ(12);
+      if (y === 5 || y === 7) {
+        const e8u = b1;
+        s = `r=(sp+${e8})&0xFFFF;fh=+(((sp&15)+${e8u & 15})>15);fc=+(((sp&255)+${e8u})>255);fz=0;fn=0;`;
+        return s + (y === 5 ? 'sp=r;' + SEQ(16) : 'h=r>>8;l=r&255;' + SEQ(12));
+      }
+      return `a=rb(${hx(0xFF00 | b1)});` + SEQ(12);
+    case 1:
+      if (!q) {
+        if (p === 3) return `t=rb(sp);sp=(sp+1)&0xFFFF;a=rb(sp);sp=(sp+1)&0xFFFF;fz=(t>>7)&1;fn=(t>>6)&1;fh=(t>>5)&1;fc=(t>>4)&1;` + SEQ(12);
+        return `${RR_LO[p]}=rb(sp);sp=(sp+1)&0xFFFF;${RR_HI[p]}=rb(sp);sp=(sp+1)&0xFFFF;` + SEQ(12);
+      }
+      if (p === 0) return pop('t') + GODYN('t', 16);
+      if (p === 1) return pop('t') + 'ime=true;dl=0;' + GODYN('t', 16);
+      if (p === 2) return `t=${HL};` + GODYN('t', 4);
+      return `sp=${HL};` + SEQ(8);
+    case 2:
+      if (y < 4) { const T = b1 | (b2 << 8); return `if(${CC[y]}){${GO(T, 16)}}` + SEQ(12); }
+      if (y === 4) return 'wb(0xFF00|c,a);' + SEQ(8);
+      if (y === 5) { st = true; return `wb(${hx(b1 | (b2 << 8))},a);` + SEQ(16); }
+      if (y === 6) return 'a=rb(0xFF00|c);' + SEQ(8);
+      return `a=rb(${hx(b1 | (b2 << 8))});` + SEQ(16);
+    case 3:
+      if (y === 0) return GO(b1 | (b2 << 8), 16);
+      if (y === 1) {
+        const cx = b1 >> 6, cy2 = (b1 >> 3) & 7, cz = b1 & 7, cyc = cbCycles(b1);
+        const V = cz === 6 ? 't' : R[cz]; let pre = '', post = '';
+        if (cz === 6) { pre = `u=${HL};t=rb(u);`; if (cx !== 1) { post = 'wb(u,t);'; st = true; } }
+        let body;
+        if (cx === 0) {
+          const f = 'fz=+(' + V + '===0);fn=0;fh=0;';
+          switch (cy2) {
+            case 0: body = `fc=${V}>>7;${V}=((${V}<<1)|fc)&255;`; break;
+            case 1: body = `fc=${V}&1;${V}=(${V}>>1)|(fc<<7);`; break;
+            case 2: body = `r=fc;fc=${V}>>7;${V}=((${V}<<1)|r)&255;`; break;
+            case 3: body = `r=fc;fc=${V}&1;${V}=(${V}>>1)|(r<<7);`; break;
+            case 4: body = `fc=${V}>>7;${V}=(${V}<<1)&255;`; break;
+            case 5: body = `fc=${V}&1;${V}=(${V}>>1)|(${V}&128);`; break;
+            case 6: body = `fc=0;${V}=((${V}&15)<<4)|(${V}>>4);`; break;
+            default: body = `fc=${V}&1;${V}=${V}>>1;`;
+          }
+          body += f;
+        } else if (cx === 1) body = `fz=((${V}>>${cy2})&1)?0:1;fn=0;fh=1;`;
+        else if (cx === 2) body = `${V}&=${255 ^ (1 << cy2)};`;
+        else body = `${V}|=${1 << cy2};`;
+        return pre + body + post + SEQ(cyc);
+      }
+      if (y === 6) return 'ime=false;eiD=0;' + SEQ(4);
+      if (y === 7) return 'eiD=2;dl=0;' + SEQ(4);
+      return `throw illegalOp(${hx(pc)},${op});`;
+    case 4:
+      if (y < 4) { const T = b1 | (b2 << 8); return `if(${CC[y]}){${push(hx(next >> 8), hx(next & 255))}${GO(T, 24)}}` + SEQ(12); }
+      return `throw illegalOp(${hx(pc)},${op});`;
+    case 5:
+      if (!q) {
+        if (p === 3) return push('a', '(fz<<7|fn<<6|fh<<5|fc<<4)') + SEQ(16);
+        return push(RR_HI[p], RR_LO[p]) + SEQ(16);
+      }
+      if (y === 1) return push(hx(next >> 8), hx(next & 255)) + GO(b1 | (b2 << 8), 24);
+      return `throw illegalOp(${hx(pc)},${op});`;
+    case 6: return flagsAlu(y, String(b1)) + SEQ(8);
+    default: return push(hx(next >> 8), hx(next & 255)) + GO(y << 3, 16);
+  }
+}
+
+function dbgCall(pc, ctx) {
+  return ctx.dbg ? `if(dbgFn)dbgFn(${hx(pc)},a,fz,fn,fh,fc,b,c,d,e,h,l,sp,cy);` : '';
+}
+
+// One ROM-resident instruction as a case body (handles HALT + the HALT bug statically).
+function genRomCase(data, off, pc, ctx) {
+  const op = data[off];
+  const B = [op, data[off + 1], data[off + 2]];
+  if (op === 0x76) {
+    const next = (pc + 1) & 0xFFFF;
+    let bug = '';
+    const o2 = off + 1, op2 = data[o2], L = LEN[op2];
+    if (KIND[op2] !== K.HALT && !OP.ILLEGAL.has(op2) && KIND[op2] !== K.STOP) {
+      // HALT bug: the byte after HALT is fetched twice (pc not incremented on its opcode fetch): operands shift by one.
+      const B2 = [op2, op2, data[o2 + 1]];
+      const ctx2 = Object.assign({}, ctx, { fall: false });
+      bug = `cy+=4;${dbgCall(next, ctx)}` + genInsn(B2, next, ctx2, { next: (pc + L) & 0xFFFF });
+    } else bug = `throw new Error('HALT bug followed by HALT/STOP/illegal not supported at ${hx(pc)}');`;
+    return `sync();if(!ime&&(iff&ie&31)){if(eiD>0)throw new Error('unsupported: EI directly before HALT with an interrupt pending (HALT bug carries into the ISR) at ${hx(pc)}');${bug}}halted=true;dl=0;cy+=4;pc=${hx(next)};break L;`;
+  }
+  return genInsn(B, pc, ctx);
+}
+
+const REGS_IN = 'let a=C.a,b=C.b,c=C.c,d=C.d,e=C.e,h=C.h,l=C.l,fz=C.fz,fn=C.fn,fh=C.fh,fc=C.fc,sp=C.sp,pc=C.pc,t=0,u=0,r=0;';
+const REGS_OUT = 'C.a=a;C.b=b;C.c=c;C.d=d;C.e=e;C.h=h;C.l=l;C.fz=fz;C.fn=fn;C.fh=fh;C.fc=fc;C.sp=sp;C.pc=pc;';
+
+function regionSource(fnName, idxName, mask, cases) {
+  let s = `${fnName}=function(){${REGS_IN}\nL:for(;;){switch(${idxName}[pc&${hx(mask)}]){\n`;
+  cases.forEach((c, i) => { s += `case ${i + 1}:/*${hx(c.pc)}*/${c.code}\n`; });
+  s += `default:C.pc=pc;throw untranslated(pc);}}\n${REGS_OUT}};\n`;
+  return s;
+}
+
+function generate(rom, disc, opts = {}) {
+  const dbg = !!opts.debug, data = rom.data, size = data.length;
+  const out = []; const stats = { insns: 0, ramVariants: 0, banksWithCode: 0 };
+  // ROM regions
+  const byBank = new Map();
+  for (let off = 0; off < size; off++) {
+    if (!disc.istart[off]) continue;
+    const bank = off < 0x4000 ? 0 : off >> 14, pc = off < 0x4000 ? off : 0x4000 + (off & 0x3FFF);
+    if (pc >= 0x104 && pc < 0x150 && bank === 0) continue;                 // header is never code
+    if (!byBank.has(bank)) byBank.set(bank, []);
+    byBank.get(bank).push({ off, pc });
+    stats.insns++;
+  }
+  for (const [bank, list] of byBank) {
+    const banked = bank !== 0, lo = banked ? 0x4000 : 0, hi = banked ? 0x7FFF : 0x3FFF;
+    const cases = list.map((it, i) => {
+      const nxt = list[i + 1], opn = data[it.off], nextPc = (it.pc + LEN[opn]) & 0xFFFF;
+      const ctx = { lo, hi, banked, fall: !!nxt && nxt.pc === nextPc && opn !== 0x76, dbg };
+      let code = dbgCall(it.pc, ctx) + genRomCase(data, it.off, it.pc, ctx);
+      if (opn !== 0x76 && !ctx.fall && !/(break L;|continue L;|;)$/.test(code)) code += '';
+      return { pc: it.pc, code };
+    });
+    const nm = bank === 0 ? 'F0' : `FB[${bank}]`, ix = `IDX${bank}`;
+    out.push(`const ${ix}=mkIdx(0x4000,[${cases.map((c) => c.pc & 0x3FFF).join(',')}]);`);
+    out.push(regionSource(nm, ix, 0x3FFF, cases));
+    stats.banksWithCode++;
+  }
+  // RAM regions (variant sets)
+  const byAddr = new Map();
+  for (const r of disc.ramInsns) { if (!byAddr.has(r.addr)) byAddr.set(r.addr, new Map()); byAddr.get(r.addr).set(r.bytes.join(','), r.bytes); }
+  const addrs = [...byAddr.keys()].filter((a) => a >= 0x8000).sort((a, b) => a - b);
+  const rcases = addrs.map((addr) => {
+    const vars = [...byAddr.get(addr).values()];
+    const ctx = { lo: 0x8000, hi: 0xFFFF, banked: false, fall: false, dbg };
+    let code = `v0=rb(${hx(addr)});v1=rb(${hx((addr + 1) & 0xFFFF)});v2=rb(${hx((addr + 2) & 0xFFFF)});`;
+    vars.forEach((bytes, i) => {
+      const len = LEN[bytes[0]]; const conds = [];
+      for (let k = 0; k < len; k++) conds.push(`v${k}===${bytes[k] | 0}`);
+      const B = [bytes[0], bytes[1] | 0, bytes[2] | 0];
+      let body;
+      if (bytes[0] === 0x76) {
+        // HALT bug in RAM code: the byte after HALT executes with shifted operands; dispatch on the traced variants at addr+1.
+        const na = (addr + 1) & 0xFFFF; let bug = '';
+        const nv = byAddr.has(na) ? [...byAddr.get(na).values()].filter((b) => b[0] !== 0x76 && !OP.ILLEGAL.has(b[0]) && KIND[b[0]] !== K.STOP) : [];
+        nv.forEach((nb, j) => {
+          const L2 = LEN[nb[0]], cnd = [`v0===${nb[0]}`]; if (L2 > 1) cnd.push(`v1===${nb[1] | 0}`); if (L2 > 2) cnd.push(`v2===${nb[2] | 0}`);
+          bug += `${j ? 'else ' : ''}if(${cnd.join('&&')}){` + dbgCall(na, ctx) + genInsn([nb[0], nb[0], nb[1] | 0], na, ctx, { next: (addr + L2) & 0xFFFF }) + '}';
+        });
+        bug += `${nv.length ? 'else ' : ''}throw new Error('HALT bug in RAM code at ${hx(addr)}: next-instruction content not in variant set');`;
+        body = dbgCall(addr, ctx) + `sync();if(!ime&&(iff&ie&31)){if(eiD>0)throw new Error('unsupported: EI directly before HALT with an interrupt pending at ${hx(addr)}');cy+=4;v0=rb(${hx(na)});v1=rb(${hx((addr + 2) & 0xFFFF)});v2=rb(${hx((addr + 3) & 0xFFFF)});${bug}}halted=true;dl=0;cy+=4;pc=${hx(na)};break L;`;
+      } else body = dbgCall(addr, ctx) + genInsn(B, addr, ctx);
+      code += `${i ? 'else ' : ''}if(${conds.join('&&')}){${body}}`;
+      stats.ramVariants++;
+    });
+    code += `else{C.pc=pc;throw untranslated(pc,'RAM content '+v0.toString(16)+' '+v1.toString(16)+' '+v2.toString(16)+' not in variant set');}`;
+    return { pc: addr, code };
+  });
+  if (rcases.length) {
+    out.push(`const IDXR=mkIdx(0x8000,[${rcases.map((c) => c.pc & 0x7FFF).join(',')}]);`);
+    out.push(regionSource('FR', 'IDXR', 0x7FFF, rcases).replace(REGS_IN, REGS_IN + 'let v0=0,v1=0,v2=0;'));
+  } else out.push(`FR=function(){throw untranslated(C.pc,'no RAM code was translated');};`);
+  const generated = 'function illegalOp(pc,op){return new Error("illegal opcode 0x"+op.toString(16)+" at 0x"+pc.toString(16));}\n' + out.join('\n');
+  // assemble output module
+  const rt = fs.readFileSync(path.join(__dirname, 'runtime_src.js'), 'utf8').replace(/^'use strict';\s*/, '');
+  if (!rt.includes('/*@@GENERATED@@*/')) throw new Error('runtime marker missing');
+  const b64 = Buffer.from(data).toString('base64');
+  const cfg = { banks: rom.banks, mapper: rom.mapper, ramBytes: rom.ramBytes, title: rom.title };
+  const src = `'use strict';\n// Generated by gb2js (static recompiler).  ROM: ${rom.title || rom.name}.  ${stats.insns} translated instructions, ${stats.ramVariants} RAM variants.\n` +
+    `(function(root){\nconst ROM_B64='${b64}';\nconst CFG=${JSON.stringify(cfg)};\n` +
+    rt.replace('/*@@GENERATED@@*/', generated) +
+    `\nfunction decodeRom(){if(typeof Buffer!=='undefined')return new Uint8Array(Buffer.from(ROM_B64,'base64'));const s=atob(ROM_B64),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u;}\n` +
+    `const api={create(){return createGB(decodeRom(),CFG);},CFG};\n` +
+    `if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.GB2JS=api;\n})(typeof globalThis!=='undefined'?globalThis:this);\n`;
+  return { source: src, stats };
+}
+module.exports = { generate, genInsn };
+
+});
+__def("opcodes",function(module,exports,require){
+// Static LR35902 opcode metadata: length, cycles, control-flow kind, disassembler.
+const K = { SEQ: 0, JR: 1, JRC: 2, JP: 3, JPC: 4, CALL: 5, CALLC: 6, RET: 7, RETC: 8, RETI: 9, RST: 10, JPHL: 11, HALT: 12, STOP: 13, ILL: 14 };
+const LEN = new Uint8Array(256), CYC = new Uint8Array(256), CYCT = new Uint8Array(256), KIND = new Uint8Array(256);
+for (let op = 0; op < 256; op++) {
+  const x = op >> 6, y = (op >> 3) & 7, z = op & 7, q = y & 1;
+  let len = 1, cyc = 4, cycT = 0, kind = K.SEQ;
+  if (x === 0) {
+    switch (z) {
+      case 0:
+        if (y === 0) { } else if (y === 1) { len = 3; cyc = 20; } else if (y === 2) { len = 2; kind = K.STOP; }
+        else if (y === 3) { len = 2; cyc = 12; kind = K.JR; } else { len = 2; cyc = 8; cycT = 12; kind = K.JRC; }
+        break;
+      case 1: if (q === 0) { len = 3; cyc = 12; } else cyc = 8; break;
+      case 2: case 3: cyc = 8; break;
+      case 4: case 5: cyc = y === 6 ? 12 : 4; break;
+      case 6: len = 2; cyc = y === 6 ? 12 : 8; break;
+    }
+  } else if (x === 1) { if (op === 0x76) kind = K.HALT; else cyc = (y === 6 || z === 6) ? 8 : 4; }
+  else if (x === 2) { cyc = z === 6 ? 8 : 4; }
+  else switch (z) {
+    case 0: if (y < 4) { cyc = 8; cycT = 20; kind = K.RETC; } else { len = 2; cyc = y === 5 ? 16 : 12; } break;
+    case 1: if (q === 0) cyc = 12; else { const p = y >> 1; cyc = p === 3 ? 8 : p === 2 ? 4 : 16; kind = p === 0 ? K.RET : p === 1 ? K.RETI : p === 2 ? K.JPHL : K.SEQ; } break;
+    case 2: if (y < 4) { len = 3; cyc = 12; cycT = 16; kind = K.JPC; } else if (y === 4 || y === 6) cyc = 8; else { len = 3; cyc = 16; } break;
+    case 3: if (y === 0) { len = 3; cyc = 16; kind = K.JP; } else if (y === 1) { len = 2; cyc = 8; } else if (y >= 6) cyc = 4; else kind = K.ILL; break;
+    case 4: if (y < 4) { len = 3; cyc = 12; cycT = 24; kind = K.CALLC; } else kind = K.ILL; break;
+    case 5: if (q === 0) cyc = 16; else if (y === 1) { len = 3; cyc = 24; kind = K.CALL; } else kind = K.ILL; break;
+    case 6: len = 2; cyc = 8; break;
+    case 7: cyc = 16; kind = K.RST; break;
+  }
+  LEN[op] = len; CYC[op] = cyc; CYCT[op] = cycT; KIND[op] = kind;
+}
+const ILLEGAL = new Set([0xD3, 0xDB, 0xDD, 0xE3, 0xE4, 0xEB, 0xEC, 0xED, 0xF4, 0xFC, 0xFD]);
+// CB-prefixed cycle count (total, including prefix)
+function cbCycles(cb) { return (cb & 7) === 6 ? ((cb >> 6) === 1 ? 12 : 16) : 8; }
+
+const R8 = ['B', 'C', 'D', 'E', 'H', 'L', '(HL)', 'A'], R16 = ['BC', 'DE', 'HL', 'SP'], CC = ['NZ', 'Z', 'NC', 'C'];
+const ALUN = ['ADD A,', 'ADC A,', 'SUB ', 'SBC A,', 'AND ', 'XOR ', 'OR ', 'CP '];
+const hx = (v, w) => '$' + (v >>> 0).toString(16).toUpperCase().padStart(w, '0');
+function disasm(op, b1, b2, pc) {
+  b1 = b1 | 0; b2 = b2 | 0;
+  const a16 = hx((b1 | (b2 << 8)) & 0xFFFF, 4), n8 = hx(b1 & 255, 2), e = b1 << 24 >> 24;
+  const tgt = pc === undefined ? (e >= 0 ? '+' + e : '' + e) : hx((pc + 2 + e) & 0xFFFF, 4);
+  const x = op >> 6, y = (op >> 3) & 7, z = op & 7, p = y >> 1, q = y & 1;
+  const ind = ['(BC)', '(DE)', '(HL+)', '(HL-)'];
+  if (x === 0) switch (z) {
+    case 0: return y === 0 ? 'NOP' : y === 1 ? `LD (${a16}),SP` : y === 2 ? 'STOP' : y === 3 ? `JR ${tgt}` : `JR ${CC[y - 4]},${tgt}`;
+    case 1: return q ? `ADD HL,${R16[p]}` : `LD ${R16[p]},${a16}`;
+    case 2: return q ? `LD A,${ind[p]}` : `LD ${ind[p]},A`;
+    case 3: return (q ? 'DEC ' : 'INC ') + R16[p];
+    case 4: return 'INC ' + R8[y]; case 5: return 'DEC ' + R8[y];
+    case 6: return `LD ${R8[y]},${n8}`;
+    default: return ['RLCA', 'RRCA', 'RLA', 'RRA', 'DAA', 'CPL', 'SCF', 'CCF'][y];
+  }
+  if (x === 1) return op === 0x76 ? 'HALT' : `LD ${R8[y]},${R8[z]}`;
+  if (x === 2) return ALUN[y] + R8[z];
+  switch (z) {
+    case 0: if (y < 4) return 'RET ' + CC[y]; return [`LDH (${hx(0xFF00 | (b1 & 255), 4)}),A`, `ADD SP,${e}`, `LDH A,(${hx(0xFF00 | (b1 & 255), 4)})`, `LD HL,SP${e >= 0 ? '+' : ''}${e}`][y - 4];
+    case 1: if (!q) return 'POP ' + ['BC', 'DE', 'HL', 'AF'][p]; return ['RET', 'RETI', 'JP (HL)', 'LD SP,HL'][p];
+    case 2: if (y < 4) return `JP ${CC[y]},${a16}`; return ['LD (C),A', `LD (${a16}),A`, 'LD A,(C)', `LD A,(${a16})`][y - 4];
+    case 3: if (y === 0) return `JP ${a16}`; if (y === 1) { const cx = b1 >> 6, cy = (b1 >> 3) & 7, cz = b1 & 7; return cx === 0 ? ['RLC', 'RRC', 'RL', 'RR', 'SLA', 'SRA', 'SWAP', 'SRL'][cy] + ' ' + R8[cz] : ['', 'BIT', 'RES', 'SET'][cx] + ` ${cy},${R8[cz]}`; } if (y === 6) return 'DI'; if (y === 7) return 'EI'; return `DB ${hx(op, 2)}`;
+    case 4: if (y < 4) return `CALL ${CC[y]},${a16}`; return `DB ${hx(op, 2)}`;
+    case 5: if (!q) return 'PUSH ' + ['BC', 'DE', 'HL', 'AF'][p]; if (y === 1) return `CALL ${a16}`; return `DB ${hx(op, 2)}`;
+    case 6: return ALUN[y] + n8;
+    default: return `RST ${hx(y * 8, 2)}`;
+  }
+}
+module.exports = { K, LEN, CYC, CYCT, KIND, ILLEGAL, cbCycles, disasm, hx };
+
+});
+__def("alu",function(module,exports,require){
+// Flag-exact 8/16-bit ALU helpers. Results are packed: bits0-7 result, bit8 Z, bit9 N, bit10 H, bit11 C.
+// Used by the discovery pass (constant folding) and by the reference interpreter.
+// The code generator does NOT call these; it emits its own inline JS (so the differential test compares two implementations).
+const B = (x) => (x ? 1 : 0);
+function add8(a, b, c) { const r = a + b + c, m = r & 255; return m | (B(m === 0) << 8) | (B(((a & 15) + (b & 15) + c) > 15) << 10) | (B(r > 255) << 11); }
+function sub8(a, b, c) { const r = a - b - c, m = r & 255; return m | (B(m === 0) << 8) | 512 | (B(((a & 15) - (b & 15) - c) < 0) << 10) | (B(r < 0) << 11); }
+function and8(a, b) { const r = a & b; return r | (B(r === 0) << 8) | 1024; }
+function or8(a, b) { const r = a | b; return r | (B(r === 0) << 8); }
+function xor8(a, b) { const r = (a ^ b) & 255; return r | (B(r === 0) << 8); }
+// y: 0 ADD 1 ADC 2 SUB 3 SBC 4 AND 5 XOR 6 OR 7 CP
+function alu8(y, a, b, c) {
+  switch (y) { case 0: return add8(a, b, 0); case 1: return add8(a, b, c); case 2: case 7: return sub8(a, b, 0);
+    case 3: return sub8(a, b, c); case 4: return and8(a, b); case 5: return xor8(a, b); default: return or8(a, b); }
+}
+function inc8(v) { const r = (v + 1) & 255; return r | (B(r === 0) << 8) | (B((r & 15) === 0) << 10); }   // N=0, C untouched by caller
+function dec8(v) { const r = (v - 1) & 255; return r | (B(r === 0) << 8) | 512 | (B((r & 15) === 15) << 10); }
+function daa(a, n, h, c) {
+  let r = a, cc = c;
+  if (!n) { if (cc || r > 0x99) { r += 0x60; cc = 1; } if (h || (r & 15) > 9) r += 6; }
+  else { if (cc) r -= 0x60; if (h) r -= 6; }
+  r &= 255; return r | (B(r === 0) << 8) | (cc << 11);
+}
+// CB rotate/shift group: y 0 RLC 1 RRC 2 RL 3 RR 4 SLA 5 SRA 6 SWAP 7 SRL
+function cbop(y, v, cin) {
+  let r, c;
+  switch (y) {
+    case 0: c = v >> 7; r = ((v << 1) | c) & 255; break;
+    case 1: c = v & 1; r = (v >> 1) | (c << 7); break;
+    case 2: c = v >> 7; r = ((v << 1) | cin) & 255; break;
+    case 3: c = v & 1; r = (v >> 1) | (cin << 7); break;
+    case 4: c = v >> 7; r = (v << 1) & 255; break;
+    case 5: c = v & 1; r = (v >> 1) | (v & 128); break;
+    case 6: c = 0; r = ((v & 15) << 4) | (v >> 4); break;
+    default: c = v & 1; r = v >> 1;
+  }
+  return r | (B(r === 0) << 8) | (c << 11);
+}
+function add16(a, b) { return [(a + b) & 0xFFFF, B(((a & 0xFFF) + (b & 0xFFF)) > 0xFFF), B(a + b > 0xFFFF)]; }   // [result, H, C]
+function spe(sp, e8) { const s = e8 << 24 >> 24; return [(sp + s) & 0xFFFF, B(((sp & 15) + (e8 & 15)) > 15), B(((sp & 255) + (e8 & 255)) > 255)]; }
+module.exports = { add8, sub8, and8, or8, xor8, alu8, inc8, dec8, daa, cbop, add16, spe };
+
+});
+__def("refcpu",function(module,exports,require){
+// REFERENCE INTERPRETER -- test tooling only. It is never part of gb2js output.
+// Used for: --trace discovery, differential testing, and validating Blargg ROMs against a known-good model.
+const A = require('../lib/alu');
+const OP = require('../lib/opcodes');
+
+class GB {
+  constructor(rom) {
+    this.rom = rom.data; this.nbanks = rom.banks; this.mapper = rom.mapper;
+    this.vram = new Uint8Array(0x2000); this.wram = new Uint8Array(0x2000); this.oam = new Uint8Array(0xA0);
+    this.hram = new Uint8Array(0x80); this.io = new Uint8Array(0x80);
+    this.eram = new Uint8Array(Math.max(rom.ramBytes, 0x2000));
+    this.r = new Uint8Array(8);              // B C D E H L (unused) A
+    this.r[7] = 0x01; this.r[0] = 0; this.r[1] = 0x13; this.r[2] = 0; this.r[3] = 0xD8; this.r[4] = 0x01; this.r[5] = 0x4D;
+    this.fz = 1; this.fn = 0; this.fh = 1; this.fc = 1;
+    this.sp = 0xFFFE; this.pc = 0x100; this.ime = false; this.eiDelay = 0; this.halted = false; this.haltBug = false;
+    this.cycles = 0; this.frames = 0; this.iff = 0x01; this.ie = 0;
+    this.div = 0xABCC; this.tima = 0; this.tma = 0; this.tac = 0;
+    this.lcdc = 0x91; this.stat = 0; this.ly = 0; this.lyc = 0; this.lineCycles = 0; this.mode = 0; this.statLine = false;
+    this.sb = 0; this.sc = 0; this.serialCnt = 0; this.serialOut = '';
+    this.pad = 0; this.joyp = 0x30;
+    this.bankIdx = 1; this.bank0Idx = 0; this.lo = 1; this.hi = 0; this.mbcMode = 0; this.ramEn = false; this.ramBank = 0; this.rtcSel = 0;
+    this.onExec = null;
+    this.io[0x47] = 0xFC; this.io[0x48] = 0xFF; this.io[0x49] = 0xFF;
+  }
+  // ---- memory ----
+  rb(a) {
+    if (a < 0x4000) return this.rom[this.bank0Idx * 0x4000 + a];
+    if (a < 0x8000) return this.rom[this.bankIdx * 0x4000 + a - 0x4000];
+    if (a < 0xA000) return this.vram[a - 0x8000];
+    if (a < 0xC000) return this.ramRead(a);
+    if (a < 0xE000) return this.wram[a - 0xC000];
+    if (a < 0xFE00) return this.wram[a - 0xE000];
+    if (a < 0xFEA0) return this.oam[a - 0xFE00];
+    if (a < 0xFF00) return 0xFF;
+    if (a < 0xFF80) return this.ioRead(a & 0xFF);
+    return a === 0xFFFF ? this.ie : this.hram[a - 0xFF80];
+  }
+  wb(a, v) {
+    v &= 255;
+    if (a < 0x8000) return this.mbcWrite(a, v);
+    if (a < 0xA000) { this.vram[a - 0x8000] = v; return; }
+    if (a < 0xC000) return this.ramWrite(a, v);
+    if (a < 0xE000) { this.wram[a - 0xC000] = v; return; }
+    if (a < 0xFE00) { this.wram[a - 0xE000] = v; return; }
+    if (a < 0xFEA0) { this.oam[a - 0xFE00] = v; return; }
+    if (a < 0xFF00) return;
+    if (a < 0xFF80) return this.ioWrite(a & 0xFF, v);
+    if (a === 0xFFFF) this.ie = v; else this.hram[a - 0xFF80] = v;
+  }
+  ramRead(a) {
+    if (this.mapper === 'mbc2') return this.ramEn ? (this.eram[a & 0x1FF] | 0xF0) : 0xFF;
+    if (!this.ramEn || !this.eram.length) return 0xFF;
+    if (this.mapper === 'mbc3' && this.rtcSel >= 8) return 0;
+    return this.eram[(this.ramBank * 0x2000 + (a - 0xA000)) % this.eram.length];
+  }
+  ramWrite(a, v) {
+    if (this.mapper === 'mbc2') { if (this.ramEn) this.eram[a & 0x1FF] = v & 15; return; }
+    if (!this.ramEn || !this.eram.length) return;
+    if (this.mapper === 'mbc3' && this.rtcSel >= 8) return;
+    this.eram[(this.ramBank * 0x2000 + (a - 0xA000)) % this.eram.length] = v;
+  }
+  mbcWrite(a, v) {
+    const n = this.nbanks;
+    switch (this.mapper) {
+      case 'mbc1':
+        if (a < 0x2000) this.ramEn = (v & 15) === 10; else if (a < 0x4000) this.lo = v & 0x1F;
+        else if (a < 0x6000) this.hi = v & 3; else this.mbcMode = v & 1;
+        { const l = this.lo || 1; this.bankIdx = (((this.hi << 5) | l)) % n; this.bank0Idx = this.mbcMode ? ((this.hi << 5) % n) : 0; this.ramBank = this.mbcMode ? this.hi : 0; }
+        break;
+      case 'mbc2':
+        if (a < 0x4000) { if (a & 0x100) this.bankIdx = ((v & 15) || 1) % n; else this.ramEn = (v & 15) === 10; }
+        break;
+      case 'mbc3':
+        if (a < 0x2000) this.ramEn = (v & 15) === 10; else if (a < 0x4000) this.bankIdx = ((v & 0x7F) || 1) % n;
+        else if (a < 0x6000) { this.rtcSel = v; this.ramBank = v & 3; }
+        break;
+      case 'mbc5':
+        if (a < 0x2000) this.ramEn = (v & 15) === 10; else if (a < 0x3000) this.lo = v; else if (a < 0x4000) this.hi = v & 1;
+        else if (a < 0x6000) this.ramBank = v & 15;
+        if (a >= 0x2000 && a < 0x4000) this.bankIdx = (((this.hi << 8) | this.lo)) % n;
+        break;
+    }
+  }
+  ioRead(a) {
+    switch (a) {
+      case 0x00: { const sel = this.joyp & 0x30; let v = 0x0F; if (!(sel & 0x10)) v &= ~(this.pad >> 4) & 0x0F; if (!(sel & 0x20)) v &= ~this.pad & 0x0F; return 0xC0 | sel | v; }
+      case 0x01: return this.sb; case 0x02: return this.sc | 0x7E;
+      case 0x04: return (this.div >> 8) & 255; case 0x05: return this.tima; case 0x06: return this.tma; case 0x07: return this.tac | 0xF8;
+      case 0x0F: return this.iff | 0xE0;
+      case 0x40: return this.lcdc;
+      case 0x41: return 0x80 | (this.stat & 0x78) | (this.ly === this.lyc ? 4 : 0) | ((this.lcdc & 0x80) ? this.mode : 0);
+      case 0x44: return this.ly; case 0x45: return this.lyc;
+      default: return this.io[a];
+    }
+  }
+  timaInc() { if (++this.tima > 255) { this.tima = this.tma; this.iff |= 4; } }
+  ioWrite(a, v) {
+    switch (a) {
+      case 0x00: this.joyp = v & 0x30; return;
+      case 0x01: this.sb = v; return;
+      case 0x02: this.sc = v; if ((v & 0x81) === 0x81) { this.serialOut += String.fromCharCode(this.sb); this.serialCnt = 4096; } return;
+      case 0x04: if ((this.tac & 4) && (this.div & (1 << [9, 3, 5, 7][this.tac & 3]))) this.timaInc(); this.div = 0; return;
+      case 0x05: this.tima = v; return; case 0x06: this.tma = v; return;
+      case 0x07: this.tac = v & 7; return;
+      case 0x0F: this.iff = v & 0x1F; return;
+      case 0x40: if (!(v & 0x80) && (this.lcdc & 0x80)) { this.ly = 0; this.lineCycles = 0; this.mode = 0; } this.lcdc = v; return;
+      case 0x41: this.stat = v & 0x78; return;
+      case 0x44: return; case 0x45: this.lyc = v; return;
+      case 0x46: { const s = v << 8; for (let i = 0; i < 0xA0; i++) this.oam[i] = this.rb(s + i); this.io[0x46] = v; return; }
+      default: this.io[a] = v;
+    }
+  }
+  advance(c) {
+    this.cycles += c;
+    const old = this.div; this.div = (old + c) & 0xFFFF;
+    if (this.tac & 4) {
+      const period = 2 << [9, 3, 5, 7][this.tac & 3];
+      const n = Math.floor((old + c) / period) - Math.floor(old / period);
+      for (let i = 0; i < n; i++) this.timaInc();
+    }
+    if (this.serialCnt > 0) { this.serialCnt -= c; if (this.serialCnt <= 0) { this.serialCnt = 0; this.sc &= 0x7F; this.sb = 0xFF; this.iff |= 8; } }
+    if (this.lcdc & 0x80) {
+      this.lineCycles += c;
+      while (this.lineCycles >= 456) {
+        this.lineCycles -= 456; this.ly++;
+        if (this.ly === 154) { this.ly = 0; this.frames++; }
+        if (this.ly === 144) this.iff |= 1;
+      }
+      this.mode = this.ly >= 144 ? 1 : this.lineCycles < 80 ? 2 : this.lineCycles < 252 ? 3 : 0;
+      const s = this.stat, line = (this.mode === 0 && (s & 8)) || (this.mode === 1 && (s & 0x10)) || (this.mode === 2 && (s & 0x20)) || (this.ly === this.lyc && (s & 0x40));
+      if (line && !this.statLine) this.iff |= 2;
+      this.statLine = !!line;
+    }
+  }
+  // ---- helpers ----
+  fetch() { const v = this.rb(this.pc); if (this.haltBug) this.haltBug = false; else this.pc = (this.pc + 1) & 0xFFFF; return v; }
+  imm16() { const l = this.fetch(); return l | (this.fetch() << 8); }
+  hl() { return (this.r[4] << 8) | this.r[5]; }
+  setHL(v) { this.r[4] = (v >> 8) & 255; this.r[5] = v & 255; }
+  getRR(p) { return p === 3 ? this.sp : (this.r[2 * p] << 8) | this.r[2 * p + 1]; }
+  setRR(p, v) { if (p === 3) this.sp = v & 0xFFFF; else { this.r[2 * p] = (v >> 8) & 255; this.r[2 * p + 1] = v & 255; } }
+  push16(v) { this.sp = (this.sp - 1) & 0xFFFF; this.wb(this.sp, v >> 8); this.sp = (this.sp - 1) & 0xFFFF; this.wb(this.sp, v & 255); }
+  pop16() { const l = this.rb(this.sp); this.sp = (this.sp + 1) & 0xFFFF; const h = this.rb(this.sp); this.sp = (this.sp + 1) & 0xFFFF; return l | (h << 8); }
+  getF() { return (this.fz << 7) | (this.fn << 6) | (this.fh << 5) | (this.fc << 4); }
+  setF(f) { this.fz = (f >> 7) & 1; this.fn = (f >> 6) & 1; this.fh = (f >> 5) & 1; this.fc = (f >> 4) & 1; }
+  setP(p) { this.fz = (p >> 8) & 1; this.fn = (p >> 9) & 1; this.fh = (p >> 10) & 1; this.fc = (p >> 11) & 1; }
+  cond(cc) { switch (cc) { case 0: return !this.fz; case 1: return !!this.fz; case 2: return !this.fc; default: return !!this.fc; } }
+  alu(y, v) { const p = A.alu8(y, this.r[7], v, this.fc); this.setP(p); if (y !== 7) this.r[7] = p & 255; }
+  curBank(pc) { return pc < 0x4000 ? this.bank0Idx : this.bankIdx; }
+  snapshot() { return { a: this.r[7], f: this.getF(), b: this.r[0], c: this.r[1], d: this.r[2], e: this.r[3], h: this.r[4], l: this.r[5], sp: this.sp, pc: this.pc, cycles: this.cycles, ime: this.ime ? 1 : 0, halted: this.halted ? 1 : 0 }; }
+  // ---- execution ----
+  step() {
+    const pend = this.iff & this.ie & 0x1F;
+    if (this.halted) { if (pend) this.halted = false; else { this.advance(4); return 4; } }
+    if (this.ime && pend) {
+      this.ime = false; this.eiDelay = 0;
+      let n = 0; while (!(pend & (1 << n))) n++;
+      this.iff &= ~(1 << n); this.push16(this.pc); this.pc = 0x40 + (n << 3);
+      this.advance(20); return 20;
+    }
+    if (this.onExec) this.onExec(this.pc, this);
+    const op = this.fetch();
+    const cyc = this.exec(op);
+    this.advance(cyc);
+    if (this.eiDelay > 0 && --this.eiDelay === 0) this.ime = true;
+    return cyc;
+  }
+  exec(op) {
+    const r = this.r; let cyc = OP.CYC[op];
+    const x = op >> 6, y = (op >> 3) & 7, z = op & 7;
+    if (x === 1) {
+      if (op === 0x76) { if (!this.ime && (this.iff & this.ie & 0x1F)) this.haltBug = true; else this.halted = true; return cyc; }
+      const v = z === 6 ? this.rb(this.hl()) : r[z];
+      if (y === 6) this.wb(this.hl(), v); else r[y] = v;
+      return cyc;
+    }
+    if (x === 2) { this.alu(y, z === 6 ? this.rb(this.hl()) : r[z]); return cyc; }
+    if (x === 0) {
+      switch (z) {
+        case 0:
+          if (y === 0) return cyc;
+          if (y === 1) { const a = this.imm16(); this.wb(a, this.sp & 255); this.wb((a + 1) & 0xFFFF, this.sp >> 8); return cyc; }
+          if (y === 2) { this.fetch(); return cyc; }
+          { const e = this.fetch() << 24 >> 24; if (y === 3 || this.cond(y - 4)) { this.pc = (this.pc + e) & 0xFFFF; if (y !== 3) cyc = OP.CYCT[op]; } return cyc; }
+        case 1:
+          if (!(y & 1)) { this.setRR(y >> 1, this.imm16()); return cyc; }
+          { const t = A.add16(this.hl(), this.getRR(y >> 1)); this.setHL(t[0]); this.fn = 0; this.fh = t[1]; this.fc = t[2]; return cyc; }
+        case 2: {
+          const p = y >> 1, hl = this.hl(); const addr = p === 0 ? (r[0] << 8) | r[1] : p === 1 ? (r[2] << 8) | r[3] : hl;
+          if (!(y & 1)) this.wb(addr, r[7]); else r[7] = this.rb(addr);
+          if (p === 2) this.setHL((hl + 1) & 0xFFFF); else if (p === 3) this.setHL((hl - 1) & 0xFFFF);
+          return cyc;
+        }
+        case 3: { const p = y >> 1, v = this.getRR(p); this.setRR(p, (y & 1) ? (v - 1) & 0xFFFF : (v + 1) & 0xFFFF); return cyc; }
+        case 4: case 5: {
+          const hl = this.hl(), v = y === 6 ? this.rb(hl) : r[y]; const p = z === 4 ? A.inc8(v) : A.dec8(v);
+          this.fz = (p >> 8) & 1; this.fn = (p >> 9) & 1; this.fh = (p >> 10) & 1;
+          if (y === 6) this.wb(hl, p & 255); else r[y] = p & 255; return cyc;
+        }
+        case 6: { const n = this.fetch(); if (y === 6) this.wb(this.hl(), n); else r[y] = n; return cyc; }
+        default:
+          switch (y) {
+            case 0: { const c = r[7] >> 7; r[7] = ((r[7] << 1) | c) & 255; this.fz = 0; this.fn = 0; this.fh = 0; this.fc = c; return cyc; }
+            case 1: { const c = r[7] & 1; r[7] = (r[7] >> 1) | (c << 7); this.fz = 0; this.fn = 0; this.fh = 0; this.fc = c; return cyc; }
+            case 2: { const c = r[7] >> 7; r[7] = ((r[7] << 1) | this.fc) & 255; this.fz = 0; this.fn = 0; this.fh = 0; this.fc = c; return cyc; }
+            case 3: { const c = r[7] & 1; r[7] = (r[7] >> 1) | (this.fc << 7); this.fz = 0; this.fn = 0; this.fh = 0; this.fc = c; return cyc; }
+            case 4: { const p = A.daa(r[7], this.fn, this.fh, this.fc); r[7] = p & 255; this.fz = (p >> 8) & 1; this.fh = 0; this.fc = (p >> 11) & 1; return cyc; }
+            case 5: r[7] ^= 255; this.fn = 1; this.fh = 1; return cyc;
+            case 6: this.fn = 0; this.fh = 0; this.fc = 1; return cyc;
+            default: this.fn = 0; this.fh = 0; this.fc ^= 1; return cyc;
+          }
+      }
+    }
+    switch (z) {   // x === 3
+      case 0:
+        if (y < 4) { if (this.cond(y)) { this.pc = this.pop16(); return OP.CYCT[op]; } return cyc; }
+        if (y === 4) { this.wb(0xFF00 | this.fetch(), r[7]); return cyc; }
+        if (y === 5) { const t = A.spe(this.sp, this.fetch()); this.sp = t[0]; this.fz = 0; this.fn = 0; this.fh = t[1]; this.fc = t[2]; return cyc; }
+        if (y === 6) { r[7] = this.rb(0xFF00 | this.fetch()); return cyc; }
+        { const t = A.spe(this.sp, this.fetch()); this.setHL(t[0]); this.fz = 0; this.fn = 0; this.fh = t[1]; this.fc = t[2]; return cyc; }
+      case 1:
+        if (!(y & 1)) { const v = this.pop16(), p = y >> 1; if (p === 3) { r[7] = v >> 8; this.setF(v & 0xF0); } else this.setRR(p, v); return cyc; }
+        switch (y >> 1) { case 0: this.pc = this.pop16(); return cyc; case 1: this.pc = this.pop16(); this.ime = true; return cyc; case 2: this.pc = this.hl(); return cyc; default: this.sp = this.hl(); return cyc; }
+      case 2:
+        if (y < 4) { const a = this.imm16(); if (this.cond(y)) { this.pc = a; cyc = OP.CYCT[op]; } return cyc; }
+        if (y === 4) { this.wb(0xFF00 | r[1], r[7]); return cyc; }
+        if (y === 5) { this.wb(this.imm16(), r[7]); return cyc; }
+        if (y === 6) { r[7] = this.rb(0xFF00 | r[1]); return cyc; }
+        r[7] = this.rb(this.imm16()); return cyc;
+      case 3:
+        if (y === 0) { this.pc = this.imm16(); return cyc; }
+        if (y === 1) return this.execCB();
+        if (y === 6) { this.ime = false; this.eiDelay = 0; return cyc; }
+        if (y === 7) { this.eiDelay = 2; return cyc; }
+        break;
+      case 4: if (y < 4) { const a = this.imm16(); if (this.cond(y)) { this.push16(this.pc); this.pc = a; cyc = OP.CYCT[op]; } return cyc; } break;
+      case 5:
+        if (!(y & 1)) { const p = y >> 1; this.push16(p === 3 ? (r[7] << 8) | this.getF() : this.getRR(p)); return cyc; }
+        if (y === 1) { const a = this.imm16(); this.push16(this.pc); this.pc = a; return cyc; }
+        break;
+      case 6: this.alu(y, this.fetch()); return cyc;
+      default: this.push16(this.pc); this.pc = y << 3; return cyc;
+    }
+    throw new Error('illegal opcode ' + op.toString(16) + ' at ' + ((this.pc - 1) & 0xFFFF).toString(16));
+  }
+  execCB() {
+    const cb = this.fetch(), x = cb >> 6, y = (cb >> 3) & 7, z = cb & 7, r = this.r;
+    const hl = this.hl(), v = z === 6 ? this.rb(hl) : r[z];
+    let res = v;
+    if (x === 0) { const p = A.cbop(y, v, this.fc); res = p & 255; this.fz = (p >> 8) & 1; this.fn = 0; this.fh = 0; this.fc = (p >> 11) & 1; }
+    else if (x === 1) { this.fz = (v >> y) & 1 ? 0 : 1; this.fn = 0; this.fh = 1; return OP.cbCycles(cb); }
+    else if (x === 2) res = v & ~(1 << y); else res = v | (1 << y);
+    if (z === 6) this.wb(hl, res); else r[z] = res;
+    return OP.cbCycles(cb);
+  }
+  runCycles(n) { const end = this.cycles + n; while (this.cycles < end) this.step(); }
+  runFrame() { const f = this.frames, lim = this.cycles + 140000; while (this.frames === f && this.cycles < lim) this.step(); }
+}
+module.exports = { GB };
+
+});
+__def("trace",function(module,exports,require){
+// Headless tracer on the REFERENCE interpreter: records every executed instruction (bank,pc) and RAM-resident code bytes.
+const { GB } = require('./refcpu'); const OP = require('../lib/opcodes');
+// Default input script: mashes Start/A and wanders, so more of a game's code runs. Replace with --script for your own.
+function defaultPad(f) { let m = 0; if (f % 120 >= 100 && f % 120 < 106) m |= 8; if (f % 40 < 20) m |= 1; if (f % 90 < 60) m |= 0x10; if (f % 150 >= 70 && f % 150 < 90) m |= 0x80; if (f % 200 >= 120 && f % 200 < 140) m |= 0x40; if (f % 300 >= 250 && f % 300 < 262) m |= 2; return m; }
+function trace(rom, frames, opts = {}) {
+  const gb = new GB(rom); const pad = opts.pad || defaultPad;
+  const rset = new Set(), pred = new Map(), ram = new Map(); let prev = -1, maxCycles = opts.maxCycles || Infinity;
+  gb.onExec = (pc, g) => {
+    if (pc < 0x8000) {
+      const key = (g.bankIdx << 16) | pc;   // active switchable bank, even for bank-0 code
+      if (!rset.has(key)) { rset.add(key); pred.set(key, prev); }
+      prev = key;
+    } else {
+      const len = OP.LEN[g.rb(pc)] , bytes = []; for (let i = 0; i < len; i++) bytes.push(g.rb((pc + i) & 0xFFFF));
+      const k = pc + ':' + bytes.map(b => b.toString(16).padStart(2, '0')).join('');
+      if (!ram.has(k)) ram.set(k, { addr: pc, bytes, count: 0 }); ram.get(k).count++;
+      prev = -2;
+    }
+  };
+  let f = 0;
+  while (f < frames && gb.cycles < maxCycles) { gb.pad = pad(f); gb.runFrame(); f++; }
+  return { rom: rset, pred, ram, frames: f, cycles: gb.cycles, serial: gb.serialOut, gb };
+}
+module.exports = { trace, defaultPad };
+
+});
+
+function parseHist(h){return h}
+onmessage=function(ev){try{
+  const {rom:buf,hist,extra,id,full,entries}=ev.data;const {parseRom}=__req('rom'),{discover}=__req('discover'),{generate}=__req('codegen'),{trace,defaultPad}=__req('trace');
+  const rom=parseRom(new Uint8Array(buf),'rom');const H=hist?new Uint8Array(hist):new Uint8Array(0),n=H.length+extra;
+  const W=full?{trace:[0,.15],analyze:[.15,.3],scan:[.3,.45],seed:[.45,.95],gen:[.95,1]}:{trace:[0,.4],analyze:[.4,.95],gen:[.95,1]};let curP=0;const P=(ph,f,x)=>{const r=W[ph];curP=r[0]+(r[1]-r[0])*(f||0);postMessage(Object.assign({id,p:curP,ph},x||{}))};
+  postMessage({id,msg:'tracing '+n+' frames'});
+  const RP=[];let sd=12345,left=0,cur=0;function rpad(f){while(RP.length<=f){if(left--<=0){sd=(sd*1103515245+12345)>>>0;const r=sd>>>8;left=4+(r%30);const d=(r>>5)%6;let m=d<4?[0x10,0x20,0x40,0x80][d]:0;if((r>>9)%2)m|=1;if((r>>10)%5===0)m|=2;if((r>>11)%25===0)m|=4;cur=m}RP.push(cur)}return RP[f]|(defaultPad(f)&8)}
+  const tr=trace(rom,n,{pad:f=>{if(!(f%100))P('trace',f/n,{info:'running the game headless, frame '+f+' of '+n});return f<H.length?H[f]:rpad(f-H.length)}});
+  postMessage({id,msg:full?'scanning whole ROM + discovering code (slow, be patient)':'discovering code (can take a few seconds)'});
+  const d=discover(rom,{entries:entries||[],trace:tr,speculative:!!full,onProgress:o=>{if(o.tick){if(o.phase==='analyze'&&curP<W.analyze[0])P('analyze',0);postMessage({id,p:curP,busy:1,info:o.insns+' instructions found'})}else if(o.phase==='scan')P('scan',o.frac,{info:'scanning ROM for jump tables'});else if(o.phase==='seed')P('seed',o.frac,{info:o.insns+' instructions found'})}});
+  P('gen',0,{info:'generating JS'});postMessage({id,msg:'generating JS'});
+  const g=generate(rom,d,{});postMessage({id,done:true,source:g.source,title:rom.title,stats:g.stats});
+}catch(e){postMessage({id,error:String(e&&e.stack||e)})}}
 </script>
-</body>
-</html>
+<script>'use strict';
+// DMG PPU: scanline renderer driven by gb.hk.line(ly). Line N-1 is drawn when the LCD advances to line N
+// (registers sampled at the end of the line, so per-line SCX/SCY/WX/palette tricks work).
+(function (root) {
+function createPPU(gb) {
+  const W = 160, H = 144, fb = new Uint32Array(W * H);
+  const PALS = {   // 0xAABBGGRR (little-endian RGBA)
+    gray:   [0xFFFFFFFF, 0xFFAAAAAA, 0xFF555555, 0xFF000000],
+    green:  [0xFF0FBC9B, 0xFF0F9BAC > 0 ? 0xFF0F8BA0 : 0, 0xFF306230 | 0, 0xFF0F380F],
+    pocket: [0xFFC8D6C4, 0xFF8FA58A, 0xFF566B54, 0xFF2A3A2B],
+  };
+  PALS.green = [0xFF0FBC9B, 0xFF0FAC8B, 0xFF306230, 0xFF0F380F];
+  let palName = 'gray', pal = PALS.gray;
+  const vram = gb.vram, oam = gb.oam, io = gb.io;
+  const bgIdx = new Uint8Array(W);
+  let wly = 0;
+  const sp = new Int16Array(10);
+  function shade(p, i) { return pal[(p >> (i * 2)) & 3]; }
+  function renderLine(ly) {
+    const lcdc = io[0x40], o = ly * W;
+    const bgp = io[0x47];
+    if (!(lcdc & 0x80)) { for (let x = 0; x < W; x++) fb[o + x] = pal[0]; return; }
+    const tdBase = (lcdc & 0x10) ? 0 : 0x1000, signed = !(lcdc & 0x10);
+    if (lcdc & 1) {
+      const scx = io[0x43], y = (ly + io[0x42]) & 255, mapRow = ((lcdc & 8) ? 0x1C00 : 0x1800) + (y >> 3) * 32, ty = (y & 7) * 2;
+      for (let x = 0; x < W; x++) {
+        const px = (x + scx) & 255;
+        let id = vram[mapRow + (px >> 3)]; if (signed && id > 127) id -= 256;
+        const a = (signed ? 0x1000 : 0) + id * 16 + ty, b = 7 - (px & 7);
+        const c = (((vram[a + 1] >> b) & 1) << 1) | ((vram[a] >> b) & 1);
+        bgIdx[x] = c; fb[o + x] = shade(bgp, c);
+      }
+      const wx = io[0x4B] - 7;
+      if ((lcdc & 0x20) && ly >= io[0x4A] && io[0x4B] <= 166) {
+        const mapW = ((lcdc & 0x40) ? 0x1C00 : 0x1800) + (wly >> 3) * 32, wty = (wly & 7) * 2;
+        for (let x = Math.max(wx, 0); x < W; x++) {
+          const px = x - wx;
+          let id = vram[mapW + (px >> 3)]; if (signed && id > 127) id -= 256;
+          const a = (signed ? 0x1000 : 0) + id * 16 + wty, b = 7 - (px & 7);
+          const c = (((vram[a + 1] >> b) & 1) << 1) | ((vram[a] >> b) & 1);
+          bgIdx[x] = c; fb[o + x] = shade(bgp, c);
+        }
+        wly++;
+      }
+    } else { for (let x = 0; x < W; x++) { bgIdx[x] = 0; fb[o + x] = shade(bgp, 0); } }
+    if (lcdc & 2) {
+      const h = (lcdc & 4) ? 16 : 8; let n = 0;
+      for (let i = 0; i < 40 && n < 10; i++) { const y = oam[i * 4] - 16; if (ly >= y && ly < y + h) sp[n++] = i; }
+      // priority: lower X first, then lower OAM index -> draw lowest priority first
+      const list = Array.prototype.slice.call(sp, 0, n).sort((a, b) => (oam[b * 4 + 1] - oam[a * 4 + 1]) || (b - a));
+      for (const i of list) {
+        const y = oam[i * 4] - 16, x0 = oam[i * 4 + 1] - 8, attr = oam[i * 4 + 3];
+        let t = oam[i * 4 + 2]; if (h === 16) t &= 0xFE;
+        let row = ly - y; if (attr & 0x40) row = h - 1 - row;
+        const a = t * 16 + row * 2, lo = vram[a], hi = vram[a + 1], p = io[(attr & 0x10) ? 0x49 : 0x48];
+        for (let k = 0; k < 8; k++) {
+          const x = x0 + k; if (x < 0 || x >= W) continue;
+          const b = (attr & 0x20) ? k : 7 - k, c = (((hi >> b) & 1) << 1) | ((lo >> b) & 1);
+          if (!c) continue; if ((attr & 0x80) && bgIdx[x]) continue;
+          fb[o + x] = shade(p, c);
+        }
+      }
+    }
+  }
+  gb.hk.line = function (ly) { if (ly === 0) wly = 0; else if (ly <= 144) renderLine(ly - 1); };
+  return {
+    fb, W, H,
+    endFrame() { if (!(io[0x40] & 0x80)) fb.fill(pal[0]); },
+    nextPalette() { const k = Object.keys(PALS); palName = k[(k.indexOf(palName) + 1) % k.length]; pal = PALS[palName]; return palName; },
+  };
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = { createPPU }; else root.createPPU = createPPU;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+</script>
+<script>'use strict';
+// DMG APU: 2 square (ch1 w/ sweep), wave, noise; 512 Hz frame sequencer; 4x oversampled box filter.
+// Register writes arrive via gb.hk.apu(addr,v,cy) and are applied at their cycle position inside the frame.
+(function (root) {
+function createAPU(rate) {
+  const CPS = 4194304, SUB = CPS / rate / 4;
+  const DUTY = [[0,0,0,0,0,0,0,1],[1,0,0,0,0,0,0,1],[1,0,0,0,1,1,1,1],[0,1,1,1,1,1,1,0]];
+  const wave = new Uint8Array(16), DIV = [8, 16, 32, 48, 64, 80, 96, 112];
+  const mk = () => ({ en: false, dac: false, duty: 0, pos: 0, timer: 0, freq: 0, len: 0, lenEn: false, vol: 0, envInit: 0, envDir: 0, envPer: 0, envT: 0,
+    swPer: 0, swDir: 0, swShift: 0, swT: 0, swEn: false, shadow: 0, vc: 0, lfsr: 0x7FFF, nf: 0, mute: false });
+  const c = [mk(), mk(), mk(), mk()];
+  let power = false, fsT = 8192, fs = 0, nr50 = 0, nr51 = 0, hp = 0, hpR = 0, emitted = 0, base = null;
+  function sweepCalc(ch) { const d = ch.shadow >> ch.swShift, n = ch.swDir ? ch.shadow - d : ch.shadow + d; if (n > 2047) ch.en = false; return n; }
+  function trigger(i) {
+    const ch = c[i]; ch.en = ch.dac;
+    if (ch.len === 0) ch.len = i === 2 ? 256 : 64;
+    if (i === 2) { ch.pos = 0; ch.timer = (2048 - ch.freq) * 2; return; }
+    ch.vol = ch.envInit; ch.envT = ch.envPer || 8;
+    if (i === 3) { ch.lfsr = 0x7FFF; ch.timer = (DIV[ch.nf & 7]) << (ch.nf >> 4); }
+    else {
+      ch.timer = (2048 - ch.freq) * 4;
+      if (i === 0) { ch.shadow = ch.freq; ch.swT = ch.swPer || 8; ch.swEn = !!(ch.swPer || ch.swShift); if (ch.swShift) sweepCalc(ch); }
+    }
+  }
+  function write(a, v) {
+    a &= 0xFF;
+    if (a >= 0x30) { wave[a - 0x30] = v; return; }
+    if (a === 0x26) {
+      const p = !!(v & 0x80);
+      if (!p && power) { for (const ch of c) { const m = ch.mute; Object.assign(ch, mk()); ch.mute = m; } nr50 = nr51 = 0; }
+      if (p && !power) { fs = 0; fsT = 8192; }
+      power = p; return;
+    }
+    if (!power) return;
+    if (a === 0x24) { nr50 = v; return; } if (a === 0x25) { nr51 = v; return; }
+    if (a < 0x10 || a > 0x23) return;
+    const i = a < 0x15 ? 0 : a < 0x1A ? 1 : a < 0x1F ? 2 : 3, ch = c[i], r = i === 0 ? a - 0x10 : i === 1 ? a - 0x15 : i === 2 ? a - 0x1A : a - 0x1F;
+    // r: 0=NRx0, 1=NRx1, 2=NRx2, 3=NRx3, 4=NRx4 (noise: r=1..4 maps NR41..NR44)
+    if (i === 0 && r === 0) { ch.swPer = (v >> 4) & 7; ch.swDir = (v >> 3) & 1; ch.swShift = v & 7; return; }
+    if (i === 2) {
+      if (r === 0) { ch.dac = !!(v & 0x80); if (!ch.dac) ch.en = false; }
+      else if (r === 1) ch.len = 256 - v; else if (r === 2) ch.vc = (v >> 5) & 3;
+      else if (r === 3) ch.freq = (ch.freq & 0x700) | v;
+      else if (r === 4) { ch.freq = (ch.freq & 0xFF) | ((v & 7) << 8); ch.lenEn = !!(v & 0x40); if (v & 0x80) trigger(2); }
+      return;
+    }
+    if (r === 1 || (i === 3 && r === 1)) { if (i < 2) ch.duty = v >> 6; ch.len = 64 - (v & 63); return; }
+    if (r === 2) { ch.envInit = v >> 4; ch.envDir = (v >> 3) & 1; ch.envPer = v & 7; ch.dac = (v & 0xF8) !== 0; if (!ch.dac) ch.en = false; return; }
+    if (r === 3) { if (i === 3) ch.nf = v; else ch.freq = (ch.freq & 0x700) | v; return; }
+    if (r === 4) { if (i < 2) ch.freq = (ch.freq & 0xFF) | ((v & 7) << 8); ch.lenEn = !!(v & 0x40); if (v & 0x80) trigger(i); }
+  }
+  function frameStep() {
+    const s = fs; fs = (fs + 1) & 7;
+    if (!(s & 1)) for (const ch of c) if (ch.lenEn && ch.len > 0 && --ch.len === 0) ch.en = false;
+    if (s === 2 || s === 6) {
+      const ch = c[0];
+      if (--ch.swT <= 0) { ch.swT = ch.swPer || 8; if (ch.swEn && ch.swPer) { const n = sweepCalc(ch); if (n <= 2047 && ch.swShift) { ch.freq = n; ch.shadow = n; sweepCalc(ch); } } }
+    }
+    if (s === 7) for (const i of [0, 1, 3]) { const ch = c[i]; if (ch.envPer && --ch.envT <= 0) { ch.envT = ch.envPer || 8; if (ch.envDir) { if (ch.vol < 15) ch.vol++; } else if (ch.vol > 0) ch.vol--; } }
+  }
+  const dig = [0, 0, 0, 0];
+  function step() {
+    fsT -= SUB; while (fsT <= 0) { fsT += 8192; frameStep(); }
+    for (let i = 0; i < 2; i++) {
+      const ch = c[i]; ch.timer -= SUB; while (ch.timer <= 0) { ch.timer += (2048 - ch.freq) * 4; ch.pos = (ch.pos + 1) & 7; }
+      dig[i] = ch.en && !ch.mute ? DUTY[ch.duty][ch.pos] * ch.vol : 0;
+    }
+    let ch = c[2]; ch.timer -= SUB; while (ch.timer <= 0) { ch.timer += (2048 - ch.freq) * 2; ch.pos = (ch.pos + 1) & 31; }
+    if (ch.en && !ch.mute) { const b = wave[ch.pos >> 1], n = (ch.pos & 1) ? b & 15 : b >> 4; dig[2] = n >> [4, 0, 1, 2][ch.vc]; } else dig[2] = 0;
+    ch = c[3]; ch.timer -= SUB;
+    const per = Math.max(DIV[ch.nf & 7] << (ch.nf >> 4), 4);
+    while (ch.timer <= 0) {
+      ch.timer += per;
+      if ((ch.nf >> 4) < 14) { const x = (ch.lfsr & 1) ^ ((ch.lfsr >> 1) & 1); ch.lfsr = (ch.lfsr >> 1) | (x << 14); if (ch.nf & 8) ch.lfsr = (ch.lfsr & ~0x40) | (x << 6); }
+    }
+    dig[3] = ch.en && !ch.mute ? ((~ch.lfsr) & 1) * ch.vol : 0;
+  }
+  // Render samples for the cycle span [c0,c1) of one emulated frame; events = flat [cy,addr,val,...] sorted by cy.
+  function render(ev, c0, c1, L, R) {
+    if (base === null) base = c0;
+    const target = Math.floor((c1 - base) / CPS * rate), n = target - emitted; let e = 0;
+    for (let k = 0; k < n; k++) {
+      const at = base + (emitted + k) * CPS / rate;
+      while (e < ev.length && ev[e] <= at) { write(ev[e + 1], ev[e + 2]); e += 3; }
+      let l = 0, r = 0;
+      for (let q = 0; q < 4; q++) {
+        step();
+        for (let i = 0; i < 4; i++) { const d = dig[i] / 15; if (nr51 & (1 << i)) r += d; if (nr51 & (16 << i)) l += d; }
+      }
+      l = l / 16 * (((nr50 >> 4) & 7) + 1) / 8 * 0.9; r = r / 16 * ((nr50 & 7) + 1) / 8 * 0.9;
+      hp += (l - hp) * 0.0015; hpR += (r - hpR) * 0.0015;
+      L[k] = l - hp; R[k] = r - hpR;
+    }
+    while (e < ev.length) { write(ev[e + 1], ev[e + 2]); e += 3; }
+    emitted = target; return n;
+  }
+  return {
+    render, write,
+    status() { return (power ? 0x80 : 0) | 0x70 | (c[0].en ? 1 : 0) | (c[1].en ? 2 : 0) | (c[2].en ? 4 : 0) | (c[3].en ? 8 : 0); },
+    toggleMute(i) { c[i].mute = !c[i].mute; return c[i].mute; },
+  };
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = { createAPU }; else root.createAPU = createAPU;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+</script>
+<script>'use strict';
+(function(){
+const $=id=>document.getElementById(id),wrap=$('wrap'),ov=$('ov'),ovt=$('ovt'),stat=$('stat'),cv=$('lcd'),g=cv.getContext('2d'),img=g.createImageData(160,144),px32=new Uint32Array(img.data.buffer);
+const workerSrc=document.getElementById('wsrc').textContent;
+let curSrc=null,curTitle='',romHash='',worker=null,gen=0,S=null,romBuf=null,keys=0,touch=0,palIdx=0,mutes=[0,0,0,0];
+let actx=null; // created on first user gesture (drop/click counts)
+function say(t,err){stat.textContent=t;stat.style.color=err?'#f66':''}
+function stop(){if(S){S.dead=true;S=null}}
+function ensureAudio(){if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});if(actx.state==='suspended')actx.resume()}
+function hashRom(buf){const u=new Uint8Array(buf);let a=0x811c9dc5,b=0x1b873593;for(let i=0;i<u.length;i++){a=Math.imul(a^u[i],16777619);b=Math.imul(b+u[i]+i,0x85ebca6b)^(b>>>13)}return (a>>>0).toString(16).padStart(8,'0')+(b>>>0).toString(16).padStart(8,'0')+u.length.toString(16)}
+const EK=()=>'gb2js:entries:'+romHash;
+function loadEntries(){try{const a=JSON.parse(localStorage.getItem(EK())||'[]');return a.map(k=>{const p=k.split(':');const bank=parseInt(p[0],16),pc=parseInt(p[1],16);return {pc,bank:pc<0x4000?null:bank}})}catch(e){return []}}
+function saveEntry(bank,pc){try{const k=bank.toString(16)+':'+pc.toString(16);const a=JSON.parse(localStorage.getItem(EK())||'[]');if(a.indexOf(k)<0){a.push(k);localStorage.setItem(EK(),JSON.stringify(a))}}catch(e){}}
+function importJs(src,name){
+  const m=/ROM_B64[ ]*=[ ]*'([A-Za-z0-9+/=]+)'/.exec(src);
+  if(!m||src.indexOf('createGB')<0){ov.style.display='flex';ovt.textContent='That .js is not a gb2js compiled game';say('not a gb2js compiled .js',true);return}
+  const bin=atob(m[1]),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+  romBuf=u.buffer;romHash=hashRom(romBuf);let title='';try{title=JSON.parse(/const CFG=([{].*?[}]);/.exec(src)[1]).title}catch(e){}
+  ensureAudio();say('loaded compiled .js - no recompile needed');play(src,null,title||name);
+}
+function loadFile(f){const isJs=/[.]js$/i.test(f.name),r=new FileReader();
+  r.onload=()=>{stop();if(isJs)importJs(r.result,f.name.replace(/[.]js$/i,''));else{romBuf=r.result;romHash=hashRom(romBuf);compile(null,4000,true)}};
+  if(isJs)r.readAsText(f);else r.readAsArrayBuffer(f)}
+function compile(hist,extra,fresh){
+  if(worker)worker.terminate();const id=++gen;ov.style.display='flex';ovt.textContent=fresh?($('full').checked?'Compiling whole ROM… (slow)':'Compiling ROM…'):'Found new code — recompiling…';
+  ensureAudio();
+  worker=new Worker(URL.createObjectURL(new Blob([workerSrc],{type:'text/javascript'})));const t0=performance.now();const bar=$('pb'),pbt=$('pbt');bar.style.display='block';bar.firstChild.style.width='0';bar.classList.remove('busy');pbt.textContent='';
+  worker.onmessage=e=>{const m=e.data;if(m.id!==id)return;
+    if(m.p!==undefined){bar.style.display='block';bar.firstChild.style.width=(m.p*100).toFixed(1)+'%';bar.classList.toggle('busy',!!m.busy);pbt.textContent=Math.round(m.p*100)+'%  -  '+(m.info||'')+'  -  '+((performance.now()-t0)/1000).toFixed(0)+' s'}
+    else if(m.msg){say(m.msg+' …');ovt.textContent=(fresh?'Compiling ROM…':'Recompiling…')+'\n'+m.msg;ovt.style.whiteSpace='pre-line'}
+    else if(m.error){bar.style.display='none';pbt.textContent='';ov.style.display='flex';ovt.textContent='Compile failed';say(m.error.split('\n')[0],true);console.error(m.error)}
+    else if(m.done){bar.style.display='none';pbt.textContent='';say('compiled in '+((performance.now()-t0)/1000).toFixed(1)+' s ('+m.stats.insns+' insns)');play(m.source,hist,m.title)}};
+  worker.postMessage({id,rom:romBuf.slice(0),hist:hist?hist.buffer.slice(0,hist.length):null,extra,full:$('full').checked,entries:loadEntries()});
+}
+function play(src,hist,title){
+  curSrc=src;curTitle=title||'';$('dl').disabled=false;
+  const old=document.getElementById('gamejs');if(old)old.remove();
+  delete window.GB2JS;const sc=document.createElement('script');sc.id='gamejs';sc.textContent=src;document.head.appendChild(sc);
+  const gb=GB2JS.create();
+  const H=new Uint8Array(1<<16);let hn=0;           // per-frame pad history (for re-tracing on untranslated code)
+  const pushH=p=>{if(hn>=H.length){return}H[hn++]=p};
+  const regs={};gb.hk.apu=(a,v)=>{regs[a]=v};
+  try{ if(hist){for(let i=0;i<hist.length;i++){gb.setPad(hist[i]);gb.runFrame();pushH(hist[i])}} }
+  catch(e){ say('replay failed: '+e.message,true);return }
+  const ppu=createPPU(gb);ppu.setPalette&&0;for(let i=0;i<palIdx;i++)ppu.nextPalette();
+  const apu=createAPU(actx.sampleRate);mutes.forEach((m,i)=>{if(m)apu.toggleMute(i)});
+  const st={dead:false,gb,paused:false};S=st;document.title=title||'gb2js';ov.style.display='none';
+  let keep=!!hist,nextT=actx.currentTime+0.05,ev=[],fpsN=0,fpsT=performance.now(),fpsTxt='',pad=0;
+  const L=new Float32Array(4096),R=new Float32Array(4096);gb.hk.apu=(a,v,cy)=>{ev.push(cy,a,v)};
+  if(hist){const order=[0xFF26];for(let a=0xFF30;a<=0xFF3F;a++)order.push(a);for(let a=0xFF10;a<=0xFF25;a++)order.push(a);for(const a of order)if(a in regs)ev.push(gb.cycles,a,regs[a])}
+  st.setPad=()=>{pad=keys|touch;};st.nextPalette=()=>{palIdx=(palIdx+1)%3;ppu.nextPalette()};
+  st.mute=i=>{mutes[i]^=1;apu.toggleMute(i);fpsTxt='ch'+(i+1)+(mutes[i]?' muted':' on')};
+  st.toggle=()=>{st.paused=!st.paused;if(!st.paused)nextT=actx.currentTime+0.05};
+  function frame(){
+    if(keep)keep=false;else ev.length=0;gb.setPad(pad);pushH(pad);const c0=gb.cycles;gb.runFrame();const c1=gb.cycles;
+    ppu.endFrame();px32.set(ppu.fb);g.putImageData(img,0,0);gb.io[0x26]=apu.status();
+    const n=apu.render(ev,c0,c1,L,R);
+    if(n>0){const buf=actx.createBuffer(2,n,actx.sampleRate);buf.copyToChannel(L.subarray(0,n),0);buf.copyToChannel(R.subarray(0,n),1);
+      const s=actx.createBufferSource();s.buffer=buf;s.connect(actx.destination);if(nextT<actx.currentTime)nextT=actx.currentTime+0.02;s.start(nextT);nextT+=n/actx.sampleRate}
+    fpsN++;
+  }
+  st.tries=(hist&&hist.tries)||0;
+  function loop(){
+    if(st.dead)return;requestAnimationFrame(loop);if(st.paused)return;
+    try{let k=0;while(nextT-actx.currentTime<0.08&&k++<3)frame()}
+    catch(e){st.paused=true;console.error(e);if(e.untranslated&&e.untranslated.bank>=0)saveEntry(e.untranslated.bank,e.untranslated.pc);
+      if(e.untranslated&&st.tries<10&&hn<H.length-1){ // trace everything played so far (incl. this frame) + more, recompile, fast-forward, continue
+        const h=H.slice(0,hn);h.tries=st.tries+1;st.dead=true;compile(h,2000+500*h.tries,false);return}
+      say('STOPPED: '+e.message,true);return}
+    const now=performance.now();if(now-fpsT>1000){say((fpsN*1000/(now-fpsT)).toFixed(1)+' fps  '+fpsTxt+(st.tries?'  (recompiled x'+st.tries+')':''));fpsN=0;fpsT=now}
+  }
+  requestAnimationFrame(loop);
+}
+const KEYS={ArrowRight:0x10,ArrowLeft:0x20,ArrowUp:0x40,ArrowDown:0x80,KeyZ:1,KeyX:2,ShiftRight:4,ShiftLeft:4,Backspace:4,Enter:8};
+addEventListener('keydown',e=>{
+  if(e.code in KEYS){keys|=KEYS[e.code];S&&S.setPad();e.preventDefault();return}if(e.repeat||!S)return;
+  if(e.code==='Space'){S.toggle();e.preventDefault()}else if(e.code==='KeyP')S.nextPalette();else if(e.code>='Digit1'&&e.code<='Digit4')S.mute(+e.code[5]-1)});
+addEventListener('keyup',e=>{if(e.code in KEYS){keys&=~KEYS[e.code];S&&S.setPad();e.preventDefault()}});
+addEventListener('blur',()=>{keys=0;touch=0;S&&S.setPad()});
+document.querySelectorAll('[data-b]').forEach(b=>{const m=+b.dataset.b;
+  b.addEventListener('pointerdown',e=>{touch|=m;S&&S.setPad();b.classList.add('on');b.setPointerCapture(e.pointerId);e.preventDefault()});
+  const up=()=>{touch&=~m;S&&S.setPad();b.classList.remove('on')};b.addEventListener('pointerup',up);b.addEventListener('pointercancel',up)});
+ov.addEventListener('click',()=>$('file').click());$('file').addEventListener('change',e=>{if(e.target.files[0])loadFile(e.target.files[0])});
+addEventListener('dragover',e=>{e.preventDefault();wrap.classList.add('drag')});addEventListener('dragleave',()=>wrap.classList.remove('drag'));
+addEventListener('drop',e=>{e.preventDefault();wrap.classList.remove('drag');const f=e.dataTransfer.files[0];if(f)loadFile(f)});
+$('full').checked=(function(){try{return localStorage.getItem('gb2js:full')==='1'}catch(e){return false}})();
+$('full').addEventListener('change',()=>{try{localStorage.setItem('gb2js:full',$('full').checked?'1':'0')}catch(e){}if(romBuf){stop();compile(null,4000,true)}});
+$('dl').addEventListener('click',()=>{if(!curSrc)return;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([curSrc],{type:'text/javascript'}));a.download=((curTitle||'game').replace(/[^A-Za-z0-9_.-]+/g,'_')||'game')+'.compiled.js';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)});
+})();</script>
+</body></html>
