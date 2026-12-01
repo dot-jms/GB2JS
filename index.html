@@ -1,19 +1,120 @@
-<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>gb2js</title><style>body{margin:0;background:#111;color:#ccc;font:14px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;min-height:100vh}
-#wrap{position:relative;margin-top:12px}canvas{display:block;width:min(92vw,calc((100vh - 170px)*160/144),960px);aspect-ratio:160/144;image-rendering:pixelated;background:#000;border:4px solid #333;border-radius:6px}
-#ov{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;background:#000c;color:#fff;font-size:18px;cursor:pointer;text-align:center;border-radius:6px;padding:10px}
-#wrap.drag #ov{background:#246c}
-#stat{margin:8px;font-family:monospace;min-height:1.2em}#help{font-size:12px;opacity:.7;text-align:center;padding:0 10px}
-#tp{display:none;width:92vw;max-width:520px;justify-content:space-between;margin-top:10px;user-select:none;touch-action:none}
-@media(pointer:coarse){#tp{display:flex}}#tp div{display:grid;grid-template-columns:repeat(3,56px);grid-auto-rows:56px;gap:4px}
-#tp b{background:#333;border-radius:10px;display:flex;align-items:center;justify-content:center;font-weight:400}#tp b.on{background:#666}
-#pb{width:70%;max-width:340px;height:10px;background:#333;border-radius:5px;overflow:hidden;display:none}#pb i{display:block;height:100%;width:0;background:#6af;transition:width .15s}#pb.busy i{background:repeating-linear-gradient(45deg,#6af 0 10px,#49d 10px 20px);background-size:28px 28px;animation:pbs 1s linear infinite}@keyframes pbs{to{background-position:28px 0}}#pbt{font:12px monospace;opacity:.85;min-height:1.2em}
-#ctl{display:flex;gap:14px;align-items:center;flex-wrap:wrap;justify-content:center;margin-top:10px;font-size:13px}#ctl button{background:#333;color:#ddd;border:1px solid #555;border-radius:6px;padding:5px 10px;cursor:pointer}#ctl button:disabled{opacity:.4;cursor:default}</style></head><body><div id="wrap"><canvas id="lcd" width="160" height="144"></canvas><div id="ov"><div id="ovt">Drop a Game Boy ROM (.gb) or a compiled .js here<br><small>or click to choose a file</small></div><div id="pb"><i></i></div><div id="pbt"></div></div></div>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>gb2js</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+:root{--g0:#0f380f;--g1:#306230;--g2:#8bac0f;--g3:#9bbc0f;--ink:#2b2b6a;--px:'Press Start 2P','Courier New',ui-monospace,monospace}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{background:#050605}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:10px 8px 28px;color:var(--g3);font:9px/1.7 var(--px);background:radial-gradient(rgba(155,188,15,.06) 1px,transparent 1.6px) 0 0/6px 6px,radial-gradient(circle at 50% 22%,#1b201b,#050605 78%);background-attachment:scroll,fixed;user-select:none;-webkit-user-select:none}
+#fit{position:relative;flex:none;transition:width .9s cubic-bezier(.4,0,.2,1),height .9s cubic-bezier(.4,0,.2,1)}
+#stage{position:absolute;left:0;top:0;width:460px;height:980px;transform-origin:0 0;transition:transform .9s cubic-bezier(.4,0,.2,1)}
+/* cartridge (portrait, DMG game pak style) */
+#cart{position:absolute;left:110px;top:10px;width:240px;height:270px;z-index:1;cursor:pointer;filter:drop-shadow(0 12px 10px rgba(0,0,0,.55));-webkit-touch-callout:none}
+#cartbody{position:absolute;inset:0;background:linear-gradient(165deg,#bdbbb0,#a9a79b 55%,#97958a);clip-path:polygon(0 0,100% 0,100% 76%,96% 80%,96% 100%,4% 100%,4% 80%,0 76%);border-radius:14px 14px 0 0;box-shadow:inset 0 2px 0 #dedcd0,inset 3px 0 0 rgba(255,255,255,.25),inset -3px 0 0 rgba(0,0,0,.12)}
+#cart.empty #cartbody{animation:bob 2.2s ease-in-out infinite}
+@keyframes bob{50%{transform:translateY(-8px)}}
+body:has(#wrap.drag) #cart{filter:drop-shadow(0 0 16px #cfff30)}
+body:has(#wrap.drag) #cart.empty #cartbody{animation-duration:.45s}
+.grip{position:absolute;top:9px;left:14px;width:46px;height:20px;border-radius:3px;background:repeating-linear-gradient(90deg,rgba(0,0,0,.28) 0 2px,rgba(255,255,255,.3) 2px 3px,transparent 3px 7px);box-shadow:inset 0 2px 3px rgba(0,0,0,.2)}.grip.r{left:auto;right:14px}
+.well{position:absolute;left:14px;top:38px;width:212px;height:196px;border-radius:9px;background:#8f8d82;box-shadow:inset 0 3px 5px rgba(0,0,0,.45),0 1px 0 rgba(255,255,255,.35)}
+.label{position:absolute;left:8px;top:8px;right:8px;bottom:8px;border-radius:5px;overflow:hidden;background:var(--lc,#e6e3d6);color:var(--lt,#222);box-shadow:inset 0 0 0 2px rgba(0,0,0,.3)}
+#cart.empty .label{background:repeating-linear-gradient(45deg,#d9d6c9 0 6px,#cfccbe 6px 12px);color:#6d6a5c}
+.lb-bar{height:20px;background:#1e1e24;color:#e8e8f0;display:flex;align-items:center;justify-content:space-between;padding:0 8px;font-size:7px}.lb-bar b{font-weight:400;letter-spacing:1px}
+.lb-title{padding:9px 8px 0;font-size:13px;line-height:1.3;text-transform:uppercase;word-break:break-word;max-height:48px;overflow:hidden}
+.lb-sub{padding:8px 8px 0;font-size:7px;line-height:1.6}#cart:not(.empty) .lb-sub{display:none}
+.lb-art{position:absolute;left:0;right:0;bottom:0;height:92px;background:radial-gradient(circle at 70% 32%,rgba(255,255,255,.75) 0 14px,transparent 15px),linear-gradient(transparent 62%,rgba(0,0,0,.2) 62%),repeating-linear-gradient(135deg,rgba(255,255,255,.3) 0 10px,transparent 10px 20px)}#cart.empty .lb-art{display:none}
+.groove{position:absolute;left:30%;right:30%;top:250px;height:4px;border-radius:2px;box-shadow:inset 0 1px 2px rgba(0,0,0,.4),0 1px 0 rgba(255,255,255,.35)}
+.dmg{position:absolute;left:0;right:0;top:239px;text-align:center;font-size:5px;color:rgba(0,0,0,.4)}
+.pins{position:absolute;left:10%;right:10%;bottom:0;height:9px;background:#34343a;box-shadow:inset 0 3px 3px #000}
+#fx{position:absolute;left:0;top:0;width:460px;height:400px;pointer-events:none;z-index:3}
+#flash{position:absolute;left:88px;width:284px;top:286px;height:6px;background:#fff;opacity:0;box-shadow:0 0 18px 6px #cfff30}
+#hint{position:absolute;left:0;width:460px;top:650px;text-align:center;font-size:9px;line-height:2;color:var(--g3);transition:opacity .4s;animation:blink2 1.2s steps(2) infinite}@keyframes blink2{50%{opacity:.45}}
+body.has-cart #hint{opacity:0;animation:none}
+/* console */
+#gb{position:absolute;left:0;top:290px;opacity:0;transform:translateY(140px);pointer-events:none;transition:opacity .7s,transform .9s cubic-bezier(.2,.8,.2,1);width:460px;height:690px;z-index:2;background:linear-gradient(150deg,#dcd9cd,#cbc8bb 50%,#bebbad);border-radius:16px 16px 96px 16px;box-shadow:inset 3px 3px 0 rgba(255,255,255,.55),inset -4px -5px 0 rgba(0,0,0,.14),0 0 0 2px #8d8a7c,0 26px 40px rgba(0,0,0,.55);-webkit-touch-callout:none}
+body.has-cart #gb{opacity:1;transform:none;pointer-events:auto}
+#gb.click{animation:clk .17s}@keyframes clk{50%{transform:translateY(3px)}}
+.slotbar{position:absolute;left:88px;top:-4px;width:284px;height:11px;background:#2e2d33;border-radius:3px 3px 0 0;box-shadow:inset 0 3px 3px #000}
+.ridge{position:absolute;left:24px;right:24px;top:16px;height:6px;border-top:2px solid rgba(0,0,0,.12);border-bottom:2px solid rgba(255,255,255,.5)}
+#bezel{position:absolute;left:30px;top:30px;width:400px;height:344px;background:linear-gradient(#5b5d6d,#4a4c5a);border-radius:14px 14px 60px 14px;box-shadow:inset 0 4px 8px rgba(0,0,0,.55),0 2px 0 rgba(255,255,255,.6)}
+.bz-text{position:absolute;left:0;right:0;top:10px;display:flex;align-items:center;gap:8px;padding:0 20px;font-size:6px;color:#c9cbe0;letter-spacing:.5px;white-space:nowrap}
+.bz-text::before,.bz-text::after{content:'';flex:1;height:5px;border-top:1px solid #a23a68;border-bottom:1px solid #3b4f9a}
+.led{position:absolute;left:16px;top:130px;width:9px;height:9px;border-radius:50%;background:#4a1d22;box-shadow:inset 0 1px 2px #000}body.powered .led{background:#ff2a2a;box-shadow:0 0 8px 2px #f33}
+.bat{position:absolute;left:6px;top:146px;font-size:5px;color:#c9cbe0}
+#wrap{position:absolute;left:40px;top:36px;width:320px;height:288px;background:#6f7a5b;overflow:hidden;border-radius:2px;transition:background .5s;box-shadow:0 0 0 2px #2c2e38}
+body.powered #wrap{background:#a1b178}
+#wrap::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(rgba(0,0,0,.055) 1px,transparent 1px) 0 0/2px 2px,linear-gradient(90deg,rgba(0,0,0,.055) 1px,transparent 1px) 0 0/2px 2px,linear-gradient(135deg,rgba(255,255,255,.12),transparent 38%);box-shadow:inset 0 0 16px rgba(0,0,0,.4),inset 4px 5px 0 rgba(0,0,0,.18)}
+#lcd{position:absolute;left:0;top:0;width:320px;height:288px;display:block;image-rendering:pixelated}
+body.powered #lcd{animation:pon .5s steps(5)}@keyframes pon{0%{filter:brightness(1.8) contrast(.5)}100%{filter:none}}
+#ov{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;color:#14250d;text-align:center;cursor:pointer;padding:14px;line-height:1.7}
+body:not(.powered) #ov>*{visibility:hidden}
+#ovt{font-size:9px}
+#pb{width:78%;height:12px;background:#8d9d62;border:2px solid #14250d;display:none}#pb i{display:block;height:100%;width:0;background:#14250d;transition:width .15s}
+#pb.busy i{background:repeating-linear-gradient(45deg,#14250d 0 6px,#3b5224 6px 12px);background-size:17px 17px;animation:pbs 1s linear infinite}@keyframes pbs{to{background-position:17px 0}}
+#pbt{font-size:6px;min-height:1.2em;line-height:1.5;opacity:.85}
+#brand{position:absolute;left:34px;top:388px;font:italic 400 24px/1 var(--px);color:var(--ink);letter-spacing:1px;text-shadow:1px 1px 0 rgba(255,255,255,.5)}
+#brand small{display:block;font:normal 6px var(--px);letter-spacing:2px;margin-top:8px;color:#5a5a86}
+#dpad{position:absolute;left:48px;top:452px;width:132px;height:132px;touch-action:none;cursor:pointer}
+#dpad::before{content:'';position:absolute;inset:-8px;border-radius:50%;background:#bdbaac;box-shadow:inset 0 3px 6px rgba(0,0,0,.35),0 1px 0 rgba(255,255,255,.6)}
+#cross{position:absolute;inset:0;transition:transform .05s;transform:perspective(260px) rotateX(calc(var(--ry,0)*9deg)) rotateY(calc(var(--rx,0)*9deg))}
+#cross i{position:absolute;background:linear-gradient(#3b3b43,#25252b);border-radius:6px;box-shadow:0 3px 0 #101014,0 6px 6px rgba(0,0,0,.4);font-style:normal;color:#5d5d68;font-size:9px;line-height:1}
+#cross .h{left:0;top:42px;width:132px;height:48px}#cross .v{left:42px;top:0;width:48px;height:132px}
+#cross .h::before{content:'◀';position:absolute;left:7px;top:20px}#cross .h::after{content:'▶';position:absolute;right:7px;top:20px}
+#cross .v::before{content:'▲';position:absolute;top:7px;left:20px}#cross .v::after{content:'▼';position:absolute;bottom:7px;left:20px}
+#cross u{position:absolute;left:48px;top:48px;width:36px;height:36px;border-radius:50%;text-decoration:none;background:radial-gradient(circle at 50% 35%,#2e2e35,#1b1b20);box-shadow:inset 0 2px 3px rgba(0,0,0,.6)}
+#ab{position:absolute;left:250px;top:456px;width:180px;height:80px;border-radius:40px;background:#bab7a9;box-shadow:inset 0 3px 6px rgba(0,0,0,.3),0 1px 0 rgba(255,255,255,.6);transform:rotate(-25deg)}
+#ab b{position:absolute;top:12px;width:56px;height:56px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#e0457f,#a8194f 55%,#7a1038);box-shadow:0 5px 0 #560a29,0 8px 8px rgba(0,0,0,.4);cursor:pointer;touch-action:none;transition:transform .04s,box-shadow .04s}
+#ab b::before{content:'';position:absolute;inset:-8px}
+#ab b[data-b="2"]{left:14px}#ab b[data-b="1"]{left:110px}
+#ab b.on{transform:translateY(4px);box-shadow:0 1px 0 #560a29,0 2px 3px rgba(0,0,0,.4);filter:brightness(.9)}
+#ab em{position:absolute;top:88px;transform:translateX(-50%);font:normal 11px var(--px);color:var(--ink)}
+#ss{position:absolute;left:112px;top:600px;display:flex;gap:22px;transform:rotate(-25deg)}
+#ss div{position:relative;width:62px;height:16px}
+#ss b{display:block;width:62px;height:16px;border-radius:8px;background:linear-gradient(#9a9aa8,#6c6c7a);box-shadow:0 3px 0 #4a4a58,0 5px 5px rgba(0,0,0,.35);cursor:pointer;position:relative;touch-action:none;transition:transform .04s,box-shadow .04s}
+#ss b::before{content:'';position:absolute;inset:-10px -4px -16px}
+#ss b.on{transform:translateY(2px);box-shadow:0 1px 0 #4a4a58}
+#ss em{position:absolute;top:26px;left:-4px;width:70px;text-align:center;font:normal 7px var(--px);color:var(--ink)}
+#spk{position:absolute;left:342px;top:598px;display:flex;gap:6px;transform:rotate(-30deg)}
+#spk i{width:6px;height:52px;border-radius:3px;background:#8f8c7f;box-shadow:inset 1px 2px 2px rgba(0,0,0,.5),1px 1px 0 rgba(255,255,255,.5)}
+#wrap:fullscreen{width:100%!important;height:100%!important;background:#000;border-radius:0;box-shadow:none}
+#wrap:fullscreen #lcd{inset:0;margin:auto;width:min(100vw,calc(100vh*10/9));height:min(100vh,calc(100vw*.9))}
+#wrap:fullscreen::after{display:none}
+#wrap:fullscreen #ov{color:#9bbc0f}#wrap:fullscreen #ovt{font-size:18px}#wrap:fullscreen #pbt{font-size:10px}
+#wrap:fullscreen #pb{border-color:#9bbc0f;background:#1a2a0a}#wrap:fullscreen #pb i{background:#9bbc0f}
+/* toolbar */
+#ctl{display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:center;margin-top:14px;max-width:600px}
+.btn,#zoom{font:9px var(--px);color:#c8e070;background:var(--g1);border:2px solid var(--g3);padding:9px 11px;cursor:pointer;box-shadow:0 4px 0 #061a06;border-radius:0;text-transform:uppercase}
+.btn:hover{background:#3f7a3a}.btn:active{transform:translateY(3px);box-shadow:0 1px 0 #061a06}.btn:disabled{opacity:.35;cursor:default;transform:none;background:var(--g1)}
+.chk{display:flex;align-items:center;gap:6px;cursor:pointer;font-size:8px}.chk small{font-size:6px;opacity:.7;display:block;line-height:1.6}
+.chk input{accent-color:var(--g3);width:14px;height:14px;margin:0}
+#stat{margin-top:12px;min-height:14px;font-size:8px;color:var(--g2);text-align:center;user-select:text}
+#help{max-width:600px;margin-top:6px;font-size:7px;line-height:2;color:var(--g2);opacity:.75;text-align:center}
+/* key remap dialog */
+#km{position:fixed;inset:0;z-index:50;display:none;align-items:center;justify-content:center;background:rgba(4,18,4,.8);padding:12px}#km.open{display:flex}
+.mbox{width:100%;max-width:620px;max-height:94vh;overflow:auto;background:var(--g3);color:var(--g0);border:4px solid var(--g0);box-shadow:0 0 0 4px var(--g2),0 20px 50px #000;padding:16px 16px 18px}
+.mbox h2{margin:0 0 10px;font-size:14px;text-align:center}.mbox h3{margin:14px 0 4px;font-size:9px;border-bottom:2px solid var(--g0);padding-bottom:4px}
+.krow{display:grid;grid-template-columns:minmax(90px,1.3fr) repeat(3,minmax(0,1fr));gap:6px;align-items:center;margin:6px 0;font-size:8px}
+.slot{font:8px var(--px);color:var(--g0);background:var(--g2);border:2px solid var(--g0);padding:7px 2px;cursor:pointer;min-height:30px;overflow:hidden;white-space:nowrap}.slot:hover{background:#aacd20}
+.slot.lis{background:var(--g0);color:var(--g3);animation:blink .6s steps(2) infinite}@keyframes blink{50%{opacity:.55}}
+.khint{font-size:7px;line-height:2;margin:12px 0}.kbtns{display:flex;gap:10px;justify-content:center}
+</style></head><body>
+<div id="fit"><div id="stage">
+<div id="cart" class="empty" title="Click to choose a ROM, or drag one anywhere onto the page"><div id="cartbody"><i class="grip"></i><i class="grip r"></i><div class="well"><div class="label"><div class="lb-bar"><b>GB2JS</b><span>GAME PAK</span></div><div class="lb-title" id="cartTitle">INSERT GAME</div><div class="lb-sub">DROP A .GB OR .JS HERE</div><div class="lb-art"></div></div></div><span class="dmg">DMG-GB2JS-USA</span><i class="groove"></i><i class="pins"></i></div></div>
+<div id="hint">DROP A GAME HERE<br>OR CLICK THE CARTRIDGE</div><div id="fx"><div id="flash"></div></div>
+<div id="gb"><div class="slotbar"></div><div class="ridge"></div>
+<div id="bezel"><div class="bz-text">DOT MATRIX WITH STEREO SOUND</div><div class="led"></div><small class="bat">BATTERY</small>
+<div id="wrap"><canvas id="lcd" width="160" height="144"></canvas><div id="ov"><div id="ovt"></div><div id="pb"><i></i></div><div id="pbt"></div></div></div></div>
+<div id="brand">GB2JS<small>JS RECOMPILER</small></div>
+<div id="dpad"><div id="cross"><i class="h"></i><i class="v"></i><u></u></div></div>
+<div id="ab"><b data-b="2"></b><b data-b="1"></b><em style="left:42px">B</em><em style="left:138px">A</em></div>
+<div id="ss"><div><b data-b="4"></b><em>SELECT</em></div><div><b data-b="8"></b><em>START</em></div></div>
+<div id="spk"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+</div></div></div>
+<div id="ctl"><button class="btn" id="ej" disabled>Eject</button><button class="btn" id="kb">Keys</button><button class="btn" id="fs">Fullscreen</button><button class="btn" id="dl" disabled>Save .js</button>
+<label class="chk">Zoom <select id="zoom"><option value="fit">Fit</option><option value="100">100%</option><option value="125">125%</option><option value="150">150%</option><option value="200">200%</option></select></label>
+<label class="chk"><input type="checkbox" id="full"><span>Compile whole ROM<small>slower start, far fewer pauses</small></span></label></div>
+<div id="stat"></div><div id="help"></div>
 <input type="file" id="file" accept=".gb,.gbc,.bin,.js" hidden>
-<div id="ctl"><label><input type="checkbox" id="full"> Compile whole ROM up front <small>(slower start, far fewer pauses)</small></label><button id="dl" disabled>Download compiled .js</button></div>
-<div id="stat"></div>
-<div id="help">Arrows = D-pad · Z = A · X = B · Enter = Start · Shift/Backspace = Select · Space = pause · P = palette · 1-4 = mute channel · drop another ROM any time</div>
-<div id="tp"><div><i></i><b data-b="64">▲</b><i></i><b data-b="32">◀</b><i></i><b data-b="16">▶</b><i></i><b data-b="128">▼</b><i></i></div>
-<div><b data-b="4" style="grid-column:1">SEL</b><b data-b="8">START</b><i></i><b data-b="2" style="grid-row:2">B</b><b data-b="1" style="grid-row:2">A</b></div></div>
+<div id="km"><div class="mbox"><h2>CONTROLS</h2><div id="kbody"></div><p class="khint">Click a slot, then press a key. Del clears the slot, Esc cancels, right-click also clears. A key can only belong to one action.</p><div class="kbtns"><button class="btn" id="kreset">Defaults</button><button class="btn" id="kclose">Close</button></div></div></div>
 <script id="wsrc" type="text/plain">const __m={},__d={};
 function __def(n,f){__d[n]=f}
 function __req(n){n=n.replace(/^(\.\.?\/)+(lib\/|test\/)?/,'');if(n==='fs')return {readFileSync:()=>"'use strict';\n// gb2js RUNTIME TEMPLATE.  The code generator splices the translated region functions in at the marker below and\n// wraps this file in an output module.  Nothing here decodes or interprets Game Boy opcodes: it is bus + MBC + timers +\n// LCD timing + interrupts + HALT.  Components are synced LAZILY: `cy` counts completed T-cycles, `dl` is the absolute\n// cycle of the next event (timer overflow, LCD mode edge, serial done, ...); generated code compares `cy >= dl` after\n// every instruction and, only then, calls service().  Setting dl = 0 forces a service at the end of the current insn.\nfunction createGB(ROM, CFG) {\n  CFG = CFG || {};\n  const rom = ROM, nbanks = CFG.banks, mapper = CFG.mapper, ramBytes = CFG.ramBytes | 0;\n  const vram = new Uint8Array(0x2000), wram = new Uint8Array(0x2000), oam = new Uint8Array(0xA0);\n  const hram = new Uint8Array(0x80), io = new Uint8Array(0x80), eram = new Uint8Array(Math.max(ramBytes, 0x2000));\n  const hk = { line: null, vblank: null, apu: null, ppu: null };       // PPU/APU hooks (see README)\n  const C = { a: 0x01, b: 0, c: 0x13, d: 0, e: 0xD8, h: 0x01, l: 0x4D, fz: 1, fn: 0, fh: 1, fc: 1, sp: 0xFFFE, pc: 0x100 };\n  let ime = false, eiD = 0, halted = false, bkChg = false, dbgFn = null;\n  let cy = 0, lastT = 0, dl = 0, frames = 0, runLim = Infinity;\n  let iff = 0x01, ie = 0, div = 0xABCC, tima = 0, tma = 0, tac = 0;\n  let lcdc = 0x91, stat = 0, ly = 0, lyc = 0, lineCycles = 0, mode = 0, statLine = false;\n  let sb = 0, sc = 0, serialCnt = 0, serialOut = '', pad = 0, joyp = 0x30;\n  let bankIdx = 1, bank0Idx = 0, lo = 1, hi = 0, mbcMode = 0, ramEn = false, ramBank = 0, rtcSel = 0;\n  io[0x47] = 0xFC; io[0x48] = 0xFF; io[0x49] = 0xFF;\n  const TBIT = [9, 3, 5, 7];\n  let F0 = null, FR = null; const FB = [];\n\n  function untranslated(pc, extra) {\n    const bank = pc < 0x4000 ? 0 : pc < 0x8000 ? bankIdx : -1;\n    const e = new Error('untranslated code: bank ' + bank + ' pc 0x' + pc.toString(16) + (extra ? ' ' + extra : ''));\n    e.untranslated = { bank, pc, extra: extra || null }; return e;\n  }\n  function mkIdx(size, pcs) { const t = new Uint16Array(size); for (let i = 0; i < pcs.length; i++) t[pcs[i]] = i + 1; return t; }\n\n  // ---------------- bus ----------------\n  function rb(a) {\n    if (a < 0x4000) return rom[bank0Idx * 0x4000 + a];\n    if (a < 0x8000) return rom[bankIdx * 0x4000 + a - 0x4000];\n    if (a < 0xA000) return vram[a - 0x8000];\n    if (a < 0xC000) return ramRead(a);\n    if (a < 0xE000) return wram[a - 0xC000];\n    if (a < 0xFE00) return wram[a - 0xE000];\n    if (a < 0xFEA0) return oam[a - 0xFE00];\n    if (a < 0xFF00) return 0xFF;\n    if (a < 0xFF80) return ioRead(a & 0xFF);\n    return a === 0xFFFF ? ie : hram[a - 0xFF80];\n  }\n  function wb(a, v) {\n    v &= 255;\n    if (a < 0x8000) return mbcWrite(a, v);\n    if (a < 0xA000) { vram[a - 0x8000] = v; return; }\n    if (a < 0xC000) return ramWrite(a, v);\n    if (a < 0xFE00) { wram[(a - 0xC000) & 0x1FFF] = v; return; }\n    if (a < 0xFEA0) { oam[a - 0xFE00] = v; return; }\n    if (a < 0xFF00) return;\n    if (a < 0xFF80) return ioWrite(a & 0xFF, v);\n    if (a === 0xFFFF) { ie = v; dl = 0; } else hram[a - 0xFF80] = v;\n  }\n  function ramRead(a) {\n    if (mapper === 'mbc2') return ramEn ? (eram[a & 0x1FF] | 0xF0) : 0xFF;\n    if (!ramEn || !eram.length) return 0xFF;\n    if (mapper === 'mbc3' && rtcSel >= 8) return 0;\n    return eram[(ramBank * 0x2000 + (a - 0xA000)) % eram.length];\n  }\n  function ramWrite(a, v) {\n    if (mapper === 'mbc2') { if (ramEn) eram[a & 0x1FF] = v & 15; return; }\n    if (!ramEn || !eram.length) return;\n    if (mapper === 'mbc3' && rtcSel >= 8) return;\n    eram[(ramBank * 0x2000 + (a - 0xA000)) % eram.length] = v;\n  }\n  function mbcWrite(a, v) {\n    const n = nbanks, ob = bankIdx;\n    switch (mapper) {\n      case 'mbc1':\n        if (a < 0x2000) ramEn = (v & 15) === 10; else if (a < 0x4000) lo = v & 0x1F;\n        else if (a < 0x6000) hi = v & 3; else mbcMode = v & 1;\n        { const l = lo || 1; bankIdx = ((hi << 5) | l) % n; bank0Idx = mbcMode ? ((hi << 5) % n) : 0; ramBank = mbcMode ? hi : 0; }\n        break;\n      case 'mbc2':\n        if (a < 0x4000) { if (a & 0x100) bankIdx = ((v & 15) || 1) % n; else ramEn = (v & 15) === 10; }\n        break;\n      case 'mbc3':\n        if (a < 0x2000) ramEn = (v & 15) === 10; else if (a < 0x4000) bankIdx = ((v & 0x7F) || 1) % n;\n        else if (a < 0x6000) { rtcSel = v; ramBank = v & 3; }\n        break;\n      case 'mbc5':\n        if (a < 0x2000) ramEn = (v & 15) === 10; else if (a < 0x3000) lo = v; else if (a < 0x4000) hi = v & 1;\n        else if (a < 0x6000) ramBank = v & 15;\n        if (a >= 0x2000 && a < 0x4000) bankIdx = ((hi << 8) | lo) % n;\n        break;\n    }\n    if (bank0Idx !== 0) throw new Error('unsupported: MBC1 mode-1 remap of bank 0 (bank0Idx=' + bank0Idx + ')');\n    if (bankIdx !== ob) bkChg = true;\n  }\n  function ioRead(a) {\n    switch (a) {\n      case 0x00: { const sel = joyp & 0x30; let v = 0x0F; if (!(sel & 0x10)) v &= ~(pad >> 4) & 0x0F; if (!(sel & 0x20)) v &= ~pad & 0x0F; return 0xC0 | sel | v; }\n      case 0x01: sync(); return sb; case 0x02: sync(); return sc | 0x7E;\n      case 0x04: sync(); return (div >> 8) & 255; case 0x05: sync(); return tima; case 0x06: return tma; case 0x07: return tac | 0xF8;\n      case 0x0F: sync(); return iff | 0xE0;\n      case 0x40: return lcdc;\n      case 0x41: sync(); return 0x80 | (stat & 0x78) | (ly === lyc ? 4 : 0) | ((lcdc & 0x80) ? mode : 0);\n      case 0x44: sync(); return ly; case 0x45: return lyc;\n      default: return io[a];\n    }\n  }\n  function timaInc() { if (++tima > 255) { tima = tma; iff |= 4; } }\n  function ioWrite(a, v) {\n    switch (a) {\n      case 0x00: joyp = v & 0x30; return;\n      case 0x01: sync(); sb = v; return;\n      case 0x02: sync(); sc = v; if ((v & 0x81) === 0x81) { serialOut += String.fromCharCode(sb); serialCnt = 4096; dl = 0; } return;\n      case 0x04: sync(); if ((tac & 4) && (div & (1 << TBIT[tac & 3]))) timaInc(); div = 0; dl = 0; return;\n      case 0x05: sync(); tima = v; dl = 0; return; case 0x06: sync(); tma = v; dl = 0; return;\n      case 0x07: sync(); tac = v & 7; dl = 0; return;\n      case 0x0F: sync(); iff = v & 0x1F; dl = 0; return;\n      case 0x40: sync(); if (!(v & 0x80) && (lcdc & 0x80)) { ly = 0; lineCycles = 0; mode = 0; } lcdc = v; dl = 0; io[0x40] = v; if (hk.ppu) hk.ppu(0xFF40, v, cy); return;\n      case 0x41: sync(); stat = v & 0x78; dl = 0; return;\n      case 0x44: return; case 0x45: sync(); lyc = v; dl = 0; return;\n      case 0x46: { const s = v << 8; for (let i = 0; i < 0xA0; i++) oam[i] = rb(s + i); io[0x46] = v; return; }\n      default:\n        io[a] = v;\n        if (a >= 0x10 && a < 0x40) { if (hk.apu) hk.apu(0xFF00 | a, v, cy); } else if (a >= 0x42 && a <= 0x4B) { if (hk.ppu) hk.ppu(0xFF00 | a, v, cy); }\n    }\n  }\n\n  // ---------------- lazy component sync ----------------\n  function advance(c) {\n    const old = div; div = (old + c) & 0xFFFF;\n    if (tac & 4) {\n      const period = 2 << TBIT[tac & 3];\n      const n = Math.floor((old + c) / period) - Math.floor(old / period);\n      for (let i = 0; i < n; i++) timaInc();\n    }\n    if (serialCnt > 0) { serialCnt -= c; if (serialCnt <= 0) { serialCnt = 0; sc &= 0x7F; sb = 0xFF; iff |= 8; } }\n    if (lcdc & 0x80) {\n      lineCycles += c;\n      while (lineCycles >= 456) {\n        lineCycles -= 456; ly++;\n        if (ly === 154) { ly = 0; frames++; dl = 0; }\n        if (ly === 144) { iff |= 1; if (hk.vblank) hk.vblank(); }\n        if (hk.line) hk.line(ly);\n      }\n      mode = ly >= 144 ? 1 : lineCycles < 80 ? 2 : lineCycles < 252 ? 3 : 0;\n      const s = stat, line = (mode === 0 && (s & 8)) || (mode === 1 && (s & 0x10)) || (mode === 2 && (s & 0x20)) || (ly === lyc && (s & 0x40));\n      if (line && !statLine) iff |= 2;\n      statLine = !!line;\n    }\n  }\n  function sync() { const c = cy - lastT; if (c > 0) { lastT = cy; advance(c); } }\n  function computeDl() {\n    if (eiD > 0) { dl = 0; return; }\n    let m = Infinity;\n    if (tac & 4) { const period = 2 << TBIT[tac & 3]; const t = (period - (div % period)) + (255 - tima) * period; if (t < m) m = t; }\n    if (lcdc & 0x80) { const t = lineCycles < 80 ? 80 - lineCycles : lineCycles < 252 ? 252 - lineCycles : 456 - lineCycles; if (t < m) m = t; }\n    if (serialCnt > 0 && serialCnt < m) m = serialCnt;\n    dl = Math.min(lastT + m, runLim);\n  }\n  // Called at an instruction boundary when cy >= dl: bring components up to date, EI delay, wake HALT, dispatch interrupt.\n  function service() {\n    sync();\n    if (eiD > 0 && --eiD === 0) ime = true;\n    const pend = iff & ie & 0x1F;\n    if (halted && pend) halted = false;\n    if (!halted && ime && pend) {\n      ime = false; eiD = 0;\n      let n = 0; while (!(pend & (1 << n))) n++;\n      iff &= ~(1 << n);\n      let sp = (C.sp - 1) & 0xFFFF; wb(sp, C.pc >> 8); sp = (sp - 1) & 0xFFFF; wb(sp, C.pc & 255); C.sp = sp;\n      C.pc = 0x40 + (n << 3); cy += 20; sync();\n    }\n    computeDl();\n  }\n\n  // ---------------- generated code is spliced in here ----------------\n  /*@@GENERATED@@*/\n\n  // ---------------- run loop ----------------\n  function stepRegion() {\n    if (halted) {          // fast-forward in 4-cycle steps to the first step boundary at/after the next event\n      let d = dl - cy; if (!(d < 4096)) d = 4096; cy += d > 4 ? ((d + 3) >> 2) << 2 : 4;\n      service(); return;\n    }\n    const pc = C.pc;\n    if (pc < 0x4000) F0(); else if (pc < 0x8000) { const f = FB[bankIdx]; if (!f) throw untranslated(pc, '(no translated code in this bank)'); f(); } else FR();\n    if (cy >= dl) service();\n  }\n  function runFrame() { const f0 = frames, lim = cy + 140000; runLim = lim; if (dl > lim) dl = lim; while (frames === f0 && cy < lim) stepRegion(); runLim = Infinity; }\n  function runCycles(n) { const end = cy + n; runLim = end; if (dl > end) dl = end; while (cy < end) stepRegion(); runLim = Infinity; }\n  function init() { sync(); computeDl(); }\n  init();\n  return {\n    C, hk, vram, wram, oam, hram, io, eram, rom,\n    runFrame, runCycles, stepRegion,\n    setPad(m) { pad = m; },\n    setDebug(fn) { dbgFn = fn; },\n    get cycles() { return cy; }, get frames() { return frames; }, get serialOut() { return serialOut; },\n    get ime() { return ime; }, get halted() { return halted; },\n    get ly() { return ly; }, get lcdc() { return lcdc; }, get bank() { return bankIdx; },\n    peek: rb, poke: wb,\n  };\n}\n"};if(n==='path')return {join:(...a)=>a.join('/')};if(!__m[n]){const m={exports:{}};__m[n]=m;__d[n](m,m.exports,__req)}return __m[n].exports}
@@ -1599,12 +1700,12 @@ function loadEntries(){try{const a=JSON.parse(localStorage.getItem(EK())||'[]');
 function saveEntry(bank,pc){try{const k=bank.toString(16)+':'+pc.toString(16);const a=JSON.parse(localStorage.getItem(EK())||'[]');if(a.indexOf(k)<0){a.push(k);localStorage.setItem(EK(),JSON.stringify(a))}}catch(e){}}
 function importJs(src,name){
   const m=/ROM_B64[ ]*=[ ]*'([A-Za-z0-9+/=]+)'/.exec(src);
-  if(!m||src.indexOf('createGB')<0){ov.style.display='flex';ovt.textContent='That .js is not a gb2js compiled game';say('not a gb2js compiled .js',true);return}
+  if(!m||src.indexOf('createGB')<0){ejectCart();say('not a gb2js compiled .js',true);return}
   const bin=atob(m[1]),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
   romBuf=u.buffer;romHash=hashRom(romBuf);let title='';try{title=JSON.parse(/const CFG=([{].*?[}]);/.exec(src)[1]).title}catch(e){}
   ensureAudio();say('loaded compiled .js - no recompile needed');play(src,null,title||name);
 }
-function loadFile(f){const isJs=/[.]js$/i.test(f.name),r=new FileReader();
+function loadFile(f){insertCart(f.name.replace(/[.][^.]*$/,''));const isJs=/[.]js$/i.test(f.name),r=new FileReader();
   r.onload=()=>{if(S&&S.save)S.save();stop();sessId=Date.now();if(isJs)importJs(r.result,f.name.replace(/[.]js$/i,''));else{romBuf=r.result;romHash=hashRom(romBuf);compile(null,4000,true)}};
   if(isJs)r.readAsText(f);else r.readAsArrayBuffer(f)}
 function compile(hist,extra,fresh,why){
@@ -1619,6 +1720,7 @@ function compile(hist,extra,fresh,why){
   worker.postMessage({id,rom:romBuf.slice(0),hist:hist?hist.buffer.slice(0,hist.length):null,extra,full:$('full').checked,entries:loadEntries(),prev:loadPrev().map(u=>u.buffer),rkey:romHash});
 }
 function play(src,hist,title){
+  if(!powered){pendPlay=()=>play(src,hist,title);return}
   curSrc=src;curTitle=title||'';$('dl').disabled=false;
   const old=document.getElementById('gamejs');if(old)old.remove();
   delete window.GB2JS;const sc=document.createElement('script');sc.id='gamejs';sc.textContent=src;document.head.appendChild(sc);
@@ -1630,7 +1732,7 @@ function play(src,hist,title){
   catch(e){ say('replay failed: '+e.message,true);return }
   const ppu=createPPU(gb);ppu.setPalette&&0;for(let i=0;i<palIdx;i++)ppu.nextPalette();
   const apu=createAPU(actx.sampleRate);mutes.forEach((m,i)=>{if(m)apu.toggleMute(i)});
-  const st={dead:false,gb,paused:false};S=st;document.title=title||'gb2js';ov.style.display='none';
+  const st={dead:false,gb,paused:false};S=st;document.title=title||'gb2js';setCartTitle(title);ov.style.display='none';
   let keep=!!hist,nextT=actx.currentTime+0.05,ev=[],fpsN=0,fpsT=performance.now(),fpsTxt='',pad=0;
   const L=new Float32Array(4096),R=new Float32Array(4096);gb.hk.apu=(a,v,cy)=>{ev.push(cy,a,v)};
   if(hist){const order=[0xFF26];for(let a=0xFF30;a<=0xFF3F;a++)order.push(a);for(let a=0xFF10;a<=0xFF25;a++)order.push(a);for(const a of order)if(a in regs)ev.push(gb.cycles,a,regs[a])}
@@ -1658,21 +1760,105 @@ function play(src,hist,title){
   }
   requestAnimationFrame(loop);
 }
-const KEYS={ArrowRight:0x10,ArrowLeft:0x20,ArrowUp:0x40,ArrowDown:0x80,KeyZ:1,KeyX:2,ShiftRight:4,ShiftLeft:4,Backspace:4,Enter:8};
+/* ---------- cartridge + console ---------- */
+const cart=$('cart'),gbEl=$('gb'),sleep=ms=>new Promise(r=>setTimeout(r,ms)),CART_IN=170,IDLE=345;
+let view='idle',powered=false,pendPlay=null,cartTok=0,curAnim=null,modalOpen=false,listen=null,autoPaused=false;
+function curY(){try{const t=getComputedStyle(cart).transform;return t==='none'?0:(new DOMMatrix(t).m42||0)}catch(e){return 0}}
+function slide(to,ms,kf){const from=curY();if(curAnim)curAnim.cancel();cart.style.transform='translateY('+to+'px)';
+  curAnim=cart.animate(kf||[{transform:'translateY('+from+'px)'},{transform:'translateY('+to+'px)'}],{duration:ms,easing:kf?'linear':'cubic-bezier(.45,0,.25,1)'});
+  return curAnim.finished.then(()=>{},()=>{})}
+function setPower(on){powered=on;document.body.classList.toggle('powered',on)}
+function setCartTitle(t){if(!t)return;t=String(t).replace(/_+/g,' ').trim().slice(0,32);const e=$('cartTitle');e.textContent=t;e.style.fontSize=t.length>22?'9px':t.length>14?'11px':'13px'}
+function setLabel(name){if(name==null){cart.classList.add('empty');$('cartTitle').textContent='INSERT GAME';$('cartTitle').style.fontSize='';return}
+  let h=0;for(let i=0;i<name.length;i++)h=(h*31+name.charCodeAt(i))%360;
+  cart.style.setProperty('--lc','hsl('+h+' 62% 72%)');cart.style.setProperty('--lt','hsl('+h+' 55% 16%)');cart.classList.remove('empty');setCartTitle(name)}
+function burst(){const fx=$('fx');$('flash').animate([{opacity:1},{opacity:0}],{duration:420,easing:'ease-out'});
+  for(let i=0;i<16;i++){const p=document.createElement('i'),a=-Math.PI/2+(Math.random()-.5)*2.4,d=40+Math.random()*110;
+    p.style.cssText='position:absolute;left:'+(130+Math.random()*200)+'px;top:284px;width:6px;height:6px;background:'+(i%3?'#9bbc0f':'#fff7a8');fx.appendChild(p);
+    p.animate([{transform:'translate(0,0)',opacity:1},{transform:'translate('+Math.cos(a)*d+'px,'+Math.sin(a)*d*.8+'px) scale(.3)',opacity:0}],{duration:450+Math.random()*350,easing:'cubic-bezier(.1,.7,.3,1)'}).finished.then(()=>p.remove(),()=>p.remove())}}
+async function insertCart(name){const tok=++cartTok;pendPlay=null;setPower(false);$('ej').disabled=false;
+  const hasConsole=document.body.classList.contains('has-cart');
+  if(hasConsole&&curY()>40){view='full';fit();await slide(0,500);if(tok!==cartTok)return}
+  setLabel(name||'GAME');
+  if(!hasConsole){document.body.classList.add('has-cart');view='full';fit();await Promise.all([slide(0,900),sleep(900)]);if(tok!==cartTok)return}
+  await sleep(200);if(tok!==cartTok)return;
+  await slide(CART_IN,1000,[{transform:'translateY(0px)',easing:'ease-out'},{transform:'translateY(-14px)',offset:.22,easing:'cubic-bezier(.5,0,.9,.6)'},{transform:'translateY('+(CART_IN+10)+'px)',offset:.88,easing:'ease-out'},{transform:'translateY('+CART_IN+'px)'}]);
+  if(tok!==cartTok)return;
+  gbEl.classList.add('click');setTimeout(()=>gbEl.classList.remove('click'),170);burst();view='compact';fit();
+  await sleep(450);if(tok!==cartTok)return;
+  setPower(true);if(pendPlay){const p=pendPlay;pendPlay=null;p()}}
+async function ejectCart(){const tok=++cartTok;if(S&&S.save)S.save();stop();pendPlay=null;
+  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+  if(worker&&workerBusy){worker.terminate();worker=null;workerBusy=false}gen++;romBuf=null;romHash='';curSrc=null;
+  $('dl').disabled=true;$('ej').disabled=true;$('pb').style.display='none';$('pbt').textContent='';ovt.textContent='';ov.style.display='flex';
+  setPower(false);document.title='gb2js';say('cartridge ejected');g.clearRect(0,0,160,144);
+  view='full';fit();await slide(0,550);if(tok!==cartTok)return;setLabel(null);await sleep(200);if(tok!==cartTok)return;
+  document.body.classList.remove('has-cart');view='idle';fit();await slide(IDLE,900)}
+cart.addEventListener('click',()=>{if(cart.classList.contains('empty'))$('file').click();else ejectCart()});
+$('ej').addEventListener('click',()=>{$('ej').blur();ejectCart()});
+gbEl.addEventListener('contextmenu',e=>e.preventDefault());
+function toggleFS(){if(!S&&!document.fullscreenElement&&!document.webkitFullscreenElement)return;const w=$('wrap');if(document.fullscreenElement||document.webkitFullscreenElement){(document.exitFullscreen||document.webkitExitFullscreen).call(document)}else{const f=w.requestFullscreen||w.webkitRequestFullscreen;if(f){const r=f.call(w);if(r&&r.catch)r.catch(()=>{})}}}
+$('fs').addEventListener('click',()=>{$('fs').blur();toggleFS()});$('wrap').addEventListener('dblclick',()=>{if(S)toggleFS()});
+const VIEWS={idle:[620,-180],full:[980,0],compact:[810,-170]};
+function fit(){const z=$('zoom').value||'fit',W=460,v=VIEWS[view],H=v[0],s=z==='fit'?Math.max(.3,Math.min(2,(innerWidth-20)/W,(innerHeight-150)/H)):(+z)/100;
+  $('stage').style.transform='scale('+s+') translateY('+v[1]+'px)';$('fit').style.width=W*s+'px';$('fit').style.height=H*s+'px'}
+try{$('zoom').value=localStorage.getItem('gb2js:zoom')||'fit'}catch(e){}if(!$('zoom').value)$('zoom').value='fit';
+$('zoom').addEventListener('change',()=>{try{localStorage.setItem('gb2js:zoom',$('zoom').value)}catch(e){}$('zoom').blur();fit()});addEventListener('resize',fit);$('stage').style.transition=$('fit').style.transition='none';fit();cart.style.transform='translateY('+IDLE+'px)';setTimeout(()=>{$('stage').style.transition=$('fit').style.transition=''},80);
+/* ---------- key bindings ---------- */
+const ACT=[['up','D-PAD UP'],['down','D-PAD DOWN'],['left','D-PAD LEFT'],['right','D-PAD RIGHT'],['a','A BUTTON'],['b','B BUTTON'],['start','START'],['select','SELECT']],
+  EXT=[['pause','PAUSE'],['pal','PALETTE'],['m1','MUTE CH 1'],['m2','MUTE CH 2'],['m3','MUTE CH 3'],['m4','MUTE CH 4'],['full','FULLSCREEN']],
+  BIT={up:0x40,down:0x80,left:0x20,right:0x10,a:1,b:2,start:8,select:4},
+  DEF={up:['ArrowUp'],down:['ArrowDown'],left:['ArrowLeft'],right:['ArrowRight'],a:['KeyZ'],b:['KeyX'],start:['Enter'],select:['ShiftLeft','ShiftRight','Backspace'],pause:['Space'],pal:['KeyP'],m1:['Digit1'],m2:['Digit2'],m3:['Digit3'],m4:['Digit4'],full:['KeyF']};
+let BIND={},CODE={};
+function loadBind(reset){let s={};if(!reset)try{s=JSON.parse(localStorage.getItem('gb2js:keys')||'{}')||{}}catch(e){}
+  const o={};for(const k in DEF){const v=Array.isArray(s[k])?s[k].filter(x=>typeof x==='string'):DEF[k].slice();o[k]=v.concat(['','','']).slice(0,3)}return o}
+function saveBind(){try{localStorage.setItem('gb2js:keys',JSON.stringify(BIND))}catch(e){}CODE={};for(const k in BIND)BIND[k].forEach(c=>{if(c)CODE[c]=k});renderHelp()}
+function kname(c){if(!c)return'-';const m={ArrowUp:'\u2191',ArrowDown:'\u2193',ArrowLeft:'\u2190',ArrowRight:'\u2192',Space:'Space',Enter:'Enter',Backspace:'Bksp',ShiftLeft:'L-Shift',ShiftRight:'R-Shift',ControlLeft:'L-Ctrl',ControlRight:'R-Ctrl',AltLeft:'L-Alt',AltRight:'R-Alt',Tab:'Tab',CapsLock:'Caps',Backquote:'`',Minus:'-',Equal:'=',BracketLeft:'[',BracketRight:']',Backslash:'\\',Semicolon:';',Quote:"'",Comma:',',Period:'.',Slash:'/',Delete:'Del',Insert:'Ins',PageUp:'PgUp',PageDown:'PgDn'};
+  if(m[c])return m[c];let r=/^Key(.)$/.exec(c)||/^Digit(.)$/.exec(c);if(r)return r[1];r=/^Numpad(.+)$/.exec(c);if(r)return'Num'+r[1].replace('Divide','/').replace('Multiply','*').replace('Subtract','-').replace('Add','+').replace('Decimal','.').replace('Enter','Ent');return c}
+function renderHelp(){const f=a=>kname(BIND[a].find(Boolean)||'');
+  $('help').textContent='D-PAD '+['up','left','down','right'].map(f).join(' ')+' \u00b7 A '+f('a')+' \u00b7 B '+f('b')+' \u00b7 START '+f('start')+' \u00b7 SELECT '+f('select')+' \u00b7 PAUSE '+f('pause')+' \u00b7 PALETTE '+f('pal')+' \u00b7 FULLSCREEN '+f('full')+' \u00b7 MUTE CH '+['m1','m2','m3','m4'].map(f).join('/')+' \u00b7 drop a ROM to swap games, click the cartridge to eject'}
+function renderKeys(){const row=([a,n])=>'<div class="krow"><span>'+n+'</span>'+BIND[a].map((c,i)=>{const on=listen&&listen.a===a&&listen.s===i;return'<button class="slot'+(on?' lis':'')+'" data-a="'+a+'" data-s="'+i+'">'+(on?'PRESS KEY':kname(c))+'</button>'}).join('')+'</div>';
+  $('kbody').innerHTML='<h3>GAME BOY</h3>'+ACT.map(row).join('')+'<h3>PLAYER</h3>'+EXT.map(row).join('')}
+function assign(a,s,c){if(c==='Delete')BIND[a][s]='';else{for(const k in BIND)BIND[k]=BIND[k].map(x=>x===c?'':x);BIND[a][s]=c}saveBind()}
+function openKeys(){modalOpen=true;listen=null;keys=0;touch=0;pad();if(S&&!S.paused){S.toggle();autoPaused=true}renderKeys();$('km').classList.add('open')}
+function closeKeys(){modalOpen=false;listen=null;$('km').classList.remove('open');if(autoPaused&&S&&S.paused)S.toggle();autoPaused=false}
+$('kb').addEventListener('click',()=>{$('kb').blur();openKeys()});$('kclose').addEventListener('click',closeKeys);
+$('km').addEventListener('click',e=>{if(e.target===$('km'))closeKeys()});
+$('kreset').addEventListener('click',()=>{BIND=loadBind(true);listen=null;saveBind();renderKeys()});
+$('kbody').addEventListener('click',e=>{const b=e.target.closest('.slot');if(!b)return;listen={a:b.dataset.a,s:+b.dataset.s};renderKeys()});
+$('kbody').addEventListener('contextmenu',e=>{const b=e.target.closest('.slot');if(!b)return;e.preventDefault();assign(b.dataset.a,+b.dataset.s,'Delete');listen=null;renderKeys()});
+addEventListener('keydown',e=>{if(!listen)return;e.preventDefault();e.stopImmediatePropagation();if(!e.code||e.code==='Unidentified')return;
+  if(e.code==='Escape'){listen=null;renderKeys();return}assign(listen.a,listen.s,e.code);listen=null;renderKeys()},true);
+BIND=loadBind();saveBind();
+/* ---------- input ---------- */
+const BTNS=[...document.querySelectorAll('[data-b]')],dp=$('dpad'),cross=$('cross');
+function vis(){const p=keys|touch;BTNS.forEach(b=>b.classList.toggle('on',!!(p&+b.dataset.b)));
+  cross.style.setProperty('--rx',(p&16?1:0)-(p&32?1:0));cross.style.setProperty('--ry',(p&64?1:0)-(p&128?1:0))}
+function pad(){S&&S.setPad();vis()}
 addEventListener('keydown',e=>{
-  if(e.code in KEYS){keys|=KEYS[e.code];S&&S.setPad();e.preventDefault();return}if(e.repeat||!S)return;
-  if(e.code==='Space'){S.toggle();e.preventDefault()}else if(e.code==='KeyP')S.nextPalette();else if(e.code>='Digit1'&&e.code<='Digit4')S.mute(+e.code[5]-1)});
-addEventListener('keyup',e=>{if(e.code in KEYS){keys&=~KEYS[e.code];S&&S.setPad();e.preventDefault()}});
-addEventListener('blur',()=>{keys=0;touch=0;S&&S.setPad()});
-document.querySelectorAll('[data-b]').forEach(b=>{const m=+b.dataset.b;
-  b.addEventListener('pointerdown',e=>{touch|=m;S&&S.setPad();b.classList.add('on');b.setPointerCapture(e.pointerId);e.preventDefault()});
-  const up=()=>{touch&=~m;S&&S.setPad();b.classList.remove('on')};b.addEventListener('pointerup',up);b.addEventListener('pointercancel',up)});
-ov.addEventListener('click',()=>$('file').click());$('file').addEventListener('change',e=>{if(e.target.files[0])loadFile(e.target.files[0])});
+  if(modalOpen){if(e.code==='Escape')closeKeys();return}
+  if(e.target.tagName==='SELECT')return;
+  const a=CODE[e.code];if(!a)return;
+  if(a in BIT){keys|=BIT[a];pad();e.preventDefault();return}
+  if(a==='full'){if(!e.repeat)toggleFS();e.preventDefault();return}
+  if(e.repeat||!S)return;
+  if(a==='pause'){S.toggle();e.preventDefault()}else if(a==='pal')S.nextPalette();else S.mute(+a[1]-1)});
+addEventListener('keyup',e=>{const a=CODE[e.code];if(a&&a in BIT){keys&=~BIT[a];pad();e.preventDefault()}});
+addEventListener('blur',()=>{keys=0;touch=0;pad()});
+BTNS.forEach(b=>{const m=+b.dataset.b;
+  b.addEventListener('pointerdown',e=>{touch|=m;pad();b.setPointerCapture(e.pointerId);e.preventDefault()});
+  const up=()=>{touch&=~m;pad()};b.addEventListener('pointerup',up);b.addEventListener('pointercancel',up)});
+function dpSet(e){const r=dp.getBoundingClientRect(),x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;let m=0;
+  if(Math.hypot(x,y)>.1){if(x>.16)m|=16;if(x<-.16)m|=32;if(y>.16)m|=128;if(y<-.16)m|=64}touch=(touch&15)|m;pad()}
+dp.addEventListener('pointerdown',e=>{dp.setPointerCapture(e.pointerId);dpSet(e);e.preventDefault()});
+dp.addEventListener('pointermove',e=>{if(dp.hasPointerCapture(e.pointerId))dpSet(e)});
+const dpUp=()=>{touch&=15;pad()};dp.addEventListener('pointerup',dpUp);dp.addEventListener('pointercancel',dpUp);
+ov.addEventListener('click',()=>$('file').click());$('file').addEventListener('change',e=>{if(e.target.files[0])loadFile(e.target.files[0]);e.target.value=''});
 addEventListener('dragover',e=>{e.preventDefault();wrap.classList.add('drag')});addEventListener('dragleave',()=>wrap.classList.remove('drag'));
 addEventListener('drop',e=>{e.preventDefault();wrap.classList.remove('drag');const f=e.dataTransfer.files[0];if(f)loadFile(f)});
 $('full').checked=(function(){try{return localStorage.getItem('gb2js:full')==='1'}catch(e){return false}})();
-$('full').addEventListener('change',()=>{try{localStorage.setItem('gb2js:full',$('full').checked?'1':'0')}catch(e){}if(romBuf){if(S&&S.save)S.save();stop();sessId=Date.now();compile(null,4000,true)}});
+$('full').addEventListener('change',()=>{$('full').blur();try{localStorage.setItem('gb2js:full',$('full').checked?'1':'0')}catch(e){}if(romBuf){if(S&&S.save)S.save();stop();sessId=Date.now();compile(null,4000,true)}});
 addEventListener('pagehide',()=>{if(S&&S.save)S.save()});
-$('dl').addEventListener('click',()=>{if(!curSrc)return;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([curSrc],{type:'text/javascript'}));a.download=((curTitle||'game').replace(/[^A-Za-z0-9_.-]+/g,'_')||'game')+'.compiled.js';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)});
+$('dl').addEventListener('click',()=>{$('dl').blur();if(!curSrc)return;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([curSrc],{type:'text/javascript'}));a.download=((curTitle||'game').replace(/[^A-Za-z0-9_.-]+/g,'_')||'game')+'.compiled.js';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)});
 })();</script>
 </body></html>
