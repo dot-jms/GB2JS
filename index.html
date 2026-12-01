@@ -109,11 +109,11 @@ body:not(.powered) #ov>*{visibility:hidden}
 <div id="ss"><div><b data-b="4"></b><em>SELECT</em></div><div><b data-b="8"></b><em>START</em></div></div>
 <div id="spk"><i></i><i></i><i></i><i></i><i></i><i></i></div>
 </div></div></div>
-<div id="ctl"><button class="btn" id="ej" disabled>Eject</button><button class="btn" id="kb">Keys</button><button class="btn" id="fs">Fullscreen</button><button class="btn" id="dl" disabled>Save .js</button>
+<div id="ctl"><button class="btn" id="ej" disabled>Eject</button><button class="btn" id="kb">Keys</button><button class="btn" id="fs">Fullscreen</button><button class="btn" id="dl" disabled>Save .js</button><button class="btn" id="mp" disabled title="Reset game to power-on and start a fresh recording">MAP</button><button class="btn" id="xr" disabled title="Download the recorded run as kirby_run.bin">Export Run</button><button class="btn" id="ir" disabled title="Load a kirby_run.bin and continue recording from its end">Import Run</button><button class="btn" id="rw" disabled title="Rewind ~3s (key: R)">Rewind</button>
 <label class="chk">Zoom <select id="zoom"><option value="fit">Fit</option><option value="100">100%</option><option value="125">125%</option><option value="150">150%</option><option value="200">200%</option></select></label>
 <label class="chk"><input type="checkbox" id="full"><span>Compile whole ROM<small>slower start, far fewer pauses</small></span></label></div>
 <div id="stat"></div><div id="help"></div>
-<input type="file" id="file" accept=".gb,.gbc,.bin,.js" hidden>
+<input type="file" id="file" accept=".gb,.gbc,.bin,.js" hidden><input type="file" id="rf" accept=".bin" hidden>
 <div id="km"><div class="mbox"><h2>CONTROLS</h2><div id="kbody"></div><p class="khint">Click a slot, then press a key. Del clears the slot, Esc cancels, right-click also clears. A key can only belong to one action.</p><div class="kbtns"><button class="btn" id="kreset">Defaults</button><button class="btn" id="kclose">Close</button></div></div></div>
 <script id="wsrc" type="text/plain">const __m={},__d={};
 function __def(n,f){__d[n]=f}
@@ -1719,17 +1719,19 @@ function compile(hist,extra,fresh,why){
     else if(m.done){workerBusy=false;bar.style.display='none';pbt.textContent='';say('compiled in '+((performance.now()-t0)/1000).toFixed(1)+' s ('+m.stats.insns+' insns)');play(m.source,hist,m.title)}};
   worker.postMessage({id,rom:romBuf.slice(0),hist:hist?hist.buffer.slice(0,hist.length):null,extra,full:$('full').checked,entries:loadEntries(),prev:loadPrev().map(u=>u.buffer),rkey:romHash});
 }
+const SNAPJS=`__snap(){return{C:{...C},a:[vram.slice(),wram.slice(),oam.slice(),hram.slice(),io.slice(),eram.slice()],v:[ime,eiD,halted,bkChg,cy,lastT,dl,frames,iff,ie,div,tima,tma,tac,lcdc,stat,ly,lyc,lineCycles,mode,statLine,sb,sc,serialCnt,serialOut,pad,joyp,bankIdx,bank0Idx,lo,hi,mbcMode,ramEn,ramBank,rtcSel]}},__rest(S){Object.assign(C,S.C);[vram,wram,oam,hram,io,eram].forEach((t,i)=>t.set(S.a[i]));[ime,eiD,halted,bkChg,cy,lastT,dl,frames,iff,ie,div,tima,tma,tac,lcdc,stat,ly,lyc,lineCycles,mode,statLine,sb,sc,serialCnt,serialOut,pad,joyp,bankIdx,bank0Idx,lo,hi,mbcMode,ramEn,ramBank,rtcSel]=S.v;sync();computeDl()},`;
 function play(src,hist,title){
   if(!powered){pendPlay=()=>play(src,hist,title);return}
-  curSrc=src;curTitle=title||'';$('dl').disabled=false;
+  curSrc=src;curTitle=title||'';$('dl').disabled=false;$('ir').disabled=false;
   const old=document.getElementById('gamejs');if(old)old.remove();
-  delete window.GB2JS;const sc=document.createElement('script');sc.id='gamejs';sc.textContent=src;document.head.appendChild(sc);
+  delete window.GB2JS;const sc=document.createElement('script');sc.id='gamejs';sc.textContent=src.replace('peek: rb, poke: wb,',()=>'peek: rb, poke: wb,'+SNAPJS);document.head.appendChild(sc);
   const gb=GB2JS.create();
-  const H=new Uint8Array(1<<16);let hn=0;           // per-frame pad history (for re-tracing on untranslated code)
+  const H=new Uint8Array(1<<17);let hn=0;           // per-frame pad history (for re-tracing on untranslated code)
   const pushH=p=>{if(hn>=H.length){return}H[hn++]=p};
   const regs={};gb.hk.apu=(a,v)=>{regs[a]=v};
   try{ if(hist){for(let i=0;i<hist.length;i++){gb.setPad(hist[i]);gb.runFrame();pushH(hist[i])}} }
-  catch(e){ say('replay failed: '+e.message,true);return }
+  catch(e){ const u=e.untranslated;if(u&&hist&&(hist.tries||0)<10){if(u.bank>=0)saveEntry(u.bank,u.pc);const h=Uint8Array.from(hist);h.tries=(hist.tries||0)+1;compile(h,2000+500*h.tries,false,(u.bank<0?'RAM code':'bank '+u.bank)+' pc 0x'+u.pc.toString(16));return}
+    say('replay failed: '+e.message,true);return }
   const ppu=createPPU(gb);ppu.setPalette&&0;for(let i=0;i<palIdx;i++)ppu.nextPalette();
   const apu=createAPU(actx.sampleRate);mutes.forEach((m,i)=>{if(m)apu.toggleMute(i)});
   const st={dead:false,gb,paused:false};S=st;document.title=title||'gb2js';setCartTitle(title);ov.style.display='none';
@@ -1740,14 +1742,18 @@ function play(src,hist,title){
   st.mute=i=>{mutes[i]^=1;apu.toggleMute(i);fpsTxt='ch'+(i+1)+(mutes[i]?' muted':' on')};
   st.toggle=()=>{st.paused=!st.paused;if(!st.paused)nextT=actx.currentTime+0.05};
   function frame(){
-    if(keep)keep=false;else ev.length=0;gb.setPad(pad);pushH(pad);const c0=gb.cycles;gb.runFrame();const c1=gb.cycles;
+    takeSnap();if(keep)keep=false;else ev.length=0;gb.setPad(pad);pushH(pad);const c0=gb.cycles;gb.runFrame();const c1=gb.cycles;
     ppu.endFrame();px32.set(ppu.fb);g.putImageData(img,0,0);gb.io[0x26]=apu.status();
     const n=apu.render(ev,c0,c1,L,R);
     if(n>0){const buf=actx.createBuffer(2,n,actx.sampleRate);buf.copyToChannel(L.subarray(0,n),0);buf.copyToChannel(R.subarray(0,n),1);
       const s=actx.createBufferSource();s.buffer=buf;s.connect(actx.destination);if(nextT<actx.currentTime)nextT=actx.currentTime+0.02;s.start(nextT);nextT+=n/actx.sampleRate}
     fpsN++;
   }
-  st.tries=(hist&&hist.tries)||0;let lastSave=performance.now();st.save=()=>saveSession(sessId,H,hn);
+  const snapOK=typeof gb.__snap==='function',ring=[];
+  const takeSnap=()=>{if(snapOK&&(!ring.length||hn-ring[ring.length-1].hn>=30)){ring.push({hn,s:gb.__snap()});if(ring.length>40)ring.shift()}};
+  st.rewind=()=>{if(!snapOK||!ring.length)return false;const want=hn-180;let i=ring.length-1;while(i>0&&ring[i].hn>want)i--;ring.length=i+1;const e=ring[i];
+    gb.__rest(e.s);hn=e.hn;ev.length=0;keep=false;nextT=actx.currentTime+0.05;say('REWOUND to frame '+hn+' ('+(hn/3600).toFixed(2)+'min), recording trimmed to match');return true};
+  $('rw').disabled=!snapOK;st.runBytes=()=>H.slice(0,hn);st.tries=(hist&&hist.tries)||0;$('mp').disabled=false;$('xr').disabled=false;let lastSave=performance.now();st.save=()=>saveSession(sessId,H,hn);
   function loop(){
     if(st.dead)return;requestAnimationFrame(loop);if(st.paused)return;
     try{let k=0;while(nextT-actx.currentTime<0.08&&k++<3)frame()}
@@ -1756,7 +1762,7 @@ function play(src,hist,title){
         const why=(u.bank<0?'RAM code':'bank '+u.bank)+' pc 0x'+u.pc.toString(16);(window.gb2jsMisses=window.gb2jsMisses||[]).push(why+' '+(e.message||''));console.warn('gb2js missing code: '+why);
         const h=H.slice(0,hn);h.tries=st.tries+1;st.dead=true;saveSession(sessId,H,hn);compile(h,($('full').checked?4000:2000)+500*h.tries,false,why);return}
       say('STOPPED: '+e.message,true);return}
-    const now=performance.now();if(now-lastSave>5000){lastSave=now;st.save()}if(now-fpsT>1000){say((fpsN*1000/(now-fpsT)).toFixed(1)+' fps  '+fpsTxt+(st.tries?'  (recompiled x'+st.tries+')':''));fpsN=0;fpsT=now}
+    const now=performance.now();if(now-lastSave>5000){lastSave=now;st.save()}if(now-fpsT>1000){say((fpsN*1000/(now-fpsT)).toFixed(1)+' fps  '+fpsTxt+(st.tries?'  (recompiled x'+st.tries+')':'')+'  rec '+hn+'f ('+(hn/3600).toFixed(1)+'min)');fpsN=0;fpsT=now}
   }
   requestAnimationFrame(loop);
 }
@@ -1790,7 +1796,7 @@ async function insertCart(name){const tok=++cartTok;pendPlay=null;setPower(false
 async function ejectCart(){const tok=++cartTok;if(S&&S.save)S.save();stop();pendPlay=null;
   if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
   if(worker&&workerBusy){worker.terminate();worker=null;workerBusy=false}gen++;romBuf=null;romHash='';curSrc=null;
-  $('dl').disabled=true;$('ej').disabled=true;$('pb').style.display='none';$('pbt').textContent='';ovt.textContent='';ov.style.display='flex';
+  $('dl').disabled=true;$('ir').disabled=true;$('rw').disabled=true;$('mp').disabled=true;$('xr').disabled=true;$('ej').disabled=true;$('pb').style.display='none';$('pbt').textContent='';ovt.textContent='';ov.style.display='flex';
   setPower(false);document.title='gb2js';say('cartridge ejected');g.clearRect(0,0,160,144);
   view='full';fit();await slide(0,550);if(tok!==cartTok)return;setLabel(null);await sleep(200);if(tok!==cartTok)return;
   document.body.classList.remove('has-cart');view='idle';fit();await slide(IDLE,900)}
@@ -1859,6 +1865,13 @@ addEventListener('drop',e=>{e.preventDefault();wrap.classList.remove('drag');con
 $('full').checked=(function(){try{return localStorage.getItem('gb2js:full')==='1'}catch(e){return false}})();
 $('full').addEventListener('change',()=>{$('full').blur();try{localStorage.setItem('gb2js:full',$('full').checked?'1':'0')}catch(e){}if(romBuf){if(S&&S.save)S.save();stop();sessId=Date.now();compile(null,4000,true)}});
 addEventListener('pagehide',()=>{if(S&&S.save)S.save()});
+$('rw').addEventListener('click',()=>{$('rw').blur();if(S&&S.rewind)S.rewind()});
+addEventListener('keydown',e=>{if((e.key==='r'||e.key==='R')&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!modalOpen&&!listen&&S&&S.rewind){S.rewind()}});
+$('ir').addEventListener('click',()=>{$('ir').blur();if(curSrc&&powered)$('rf').click();else say('insert a game first',true)});
+$('rf').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(!f||!curSrc||!powered)return;const r=new FileReader();r.onload=()=>{const u=new Uint8Array(r.result);if(!u.length){say('empty run file',true);return}
+  say('importing '+u.length+' frames... (replaying, page may pause)');setTimeout(()=>{const h=u.slice(0,(1<<17)-1);if(S&&S.save)S.save();stop();play(curSrc,h,curTitle)},50)};r.readAsArrayBuffer(f)});
+$('mp').addEventListener('click',()=>{$('mp').blur();if(!curSrc||!powered)return;if(S&&S.save)S.save();stop();play(curSrc,null,curTitle);say('MAP: game reset, recording from power-on')});
+$('xr').addEventListener('click',()=>{$('xr').blur();if(!S||!S.runBytes)return;const b=S.runBytes();if(!b.length)return;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([b],{type:'application/octet-stream'}));a.download='kirby_run.bin';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)});
 $('dl').addEventListener('click',()=>{$('dl').blur();if(!curSrc)return;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([curSrc],{type:'text/javascript'}));a.download=((curTitle||'game').replace(/[^A-Za-z0-9_.-]+/g,'_')||'game')+'.compiled.js';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)});
 })();</script>
 </body></html>
